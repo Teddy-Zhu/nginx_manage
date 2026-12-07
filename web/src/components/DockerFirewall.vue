@@ -125,7 +125,3 @@ const capabilities: DataTableColumns<Capability> = [
     </template>
   </div>
 </template>
-
-<style scoped>
-.digest { overflow-wrap: anywhere; }
-</style>

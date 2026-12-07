@@ -87,9 +87,3 @@ const columns: DataTableColumns<Entry> = [
     仅显示前 128 条规则。
   </p>
 </template>
-
-<style scoped>
-.digest {
-  overflow-wrap: anywhere;
-}
-</style>

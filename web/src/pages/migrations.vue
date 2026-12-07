@@ -4,7 +4,7 @@
     "title": "配置迁移",
     "nav": true,
     "order": 51,
-    "symbol": "⇄",
+    "symbol": "⇵",
     "group": "面板管理"
   }
 }
@@ -33,7 +33,6 @@ import {
 } from "naive-ui";
 import {
   useNodeAPI,
-  apiError,
   ApiError,
   type MigrationPlan,
   type MigrationExportInput,
@@ -56,10 +55,12 @@ import MigrationMonitoringPreview from "../components/MigrationMonitoringPreview
 import MigrationFail2banOptions from "../components/MigrationFail2banOptions.vue";
 import MigrationFail2banPreview from "../components/MigrationFail2banPreview.vue";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 const api = useNodeAPI();
 
 const { run, busy, message } = useAction(),
+  { notifyError } = useFeedback(),
   keyFor = useIdempotency(),
   session = useSession();
 const passphrase = ref(""),
@@ -140,8 +141,7 @@ const mode = ref<MigrationExecuteInput["mode"]>("draft"),
   enableNginx = ref(false),
   baseVersion = ref(0),
   plan = ref<MigrationPlan | null>(null),
-  history = ref<MigrationPlan[]>([]),
-  error = ref("");
+  history = ref<MigrationPlan[]>([]);
 const showPlan = ref(false);
 const showOptions = ref(false);
 const dependencyTag = ref(""),
@@ -270,9 +270,8 @@ async function load() {
         if (plan.value === selected) plan.value = updated;
       }
     }
-    error.value = "";
   } catch (e) {
-    if (!controller.signal.aborted) error.value = apiError(e).message;
+    if (!controller.signal.aborted) notifyError(e, { key: "migrations-load" });
   } finally {
     loading.value = false;
   }
@@ -300,7 +299,7 @@ async function selectFile(event: Event) {
     if (file.value === selected)
       fileEncrypted.value = header.startsWith("age-encryption.org/v1\n");
   } catch {
-    if (file.value === selected) error.value = "无法读取配置包";
+    if (file.value === selected) notifyError("无法读取配置包");
   }
 }
 async function exportPackage() {
@@ -521,9 +520,6 @@ useLiveRefresh(api, ["tasks"], () => {
     </div>
     <NAlert type="info">
       保存或应用迁入配置将替换目标 Nginx 配置，请先备份。
-    </NAlert>
-    <NAlert v-if="error" type="error">
-      {{ error }}
     </NAlert>
     <section class="panel page-stack">
       <NTabs v-model:value="transferTab" type="line" animated>
@@ -783,13 +779,15 @@ useLiveRefresh(api, ["tasks"], () => {
         </div>
       </div>
     </DetailDialog>
-    <section v-if="plan" class="panel section-heading">
-      <h2>当前迁移计划</h2>
-      <div class="button-row">
-        <NTag>{{ states[plan.state] ?? plan.state }}</NTag>
-        <NButton @click="showPlan = true">
-          查看计划
-        </NButton>
+    <section v-if="plan" class="panel">
+      <div class="section-heading">
+        <h2>当前迁移计划</h2>
+        <div class="button-row">
+          <NTag>{{ states[plan.state] ?? plan.state }}</NTag>
+          <NButton @click="showPlan = true">
+            查看计划
+          </NButton>
+        </div>
       </div>
     </section>
     <DetailDialog
@@ -950,14 +948,18 @@ useLiveRefresh(api, ["tasks"], () => {
     </DetailDialog>
     <section v-if="history.length" class="panel page-stack">
       <h2>迁移记录</h2>
-      <div v-for="item in history" :key="item.id" class="actions">
-        <NButton text :disabled="busy" @click="selectPlan(item.id)">
-          {{
-            `查看记录 · ${time(item.expires_at)}`
-          }}
-        </NButton><NTag>{{ states[item.state] ?? item.state }}</NTag><NTag v-if="item.pruned_at" type="warning">
-          材料已清理
-        </NTag>
+      <div class="history-list">
+        <div v-for="item in history" :key="item.id" class="actions">
+          <NButton text :disabled="busy" @click="selectPlan(item.id)">
+            {{
+              `查看记录 · ${time(item.expires_at)}`
+            }}
+          </NButton>
+          <NTag>{{ states[item.state] ?? item.state }}</NTag>
+          <NTag v-if="item.pruned_at" type="warning">
+            材料已清理
+          </NTag>
+        </div>
       </div>
     </section>
   </div>
@@ -967,7 +969,6 @@ useLiveRefresh(api, ["tasks"], () => {
 .migration-steps {
   display: grid;
   gap: 10px;
-  margin: 16px 0;
 }
 .migration-steps > div {
   display: flex;
@@ -978,17 +979,15 @@ useLiveRefresh(api, ["tasks"], () => {
 .migration-steps code {
   overflow-wrap: anywhere;
 }
+.history-list {
+  display: grid;
+  gap: 10px;
+}
 ul {
   padding-left: 20px;
+  margin: 0;
 }
 li {
   margin: 6px 0;
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  margin: 12px 0;
 }
 </style>

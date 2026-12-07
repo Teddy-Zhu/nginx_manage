@@ -460,7 +460,7 @@ onUnmounted(() => {
         <n-input v-model:value="notes" :maxlength="2048" />
       </n-form-item>
       <n-form-item label="证书文件">
-        <div style="width: 100%">
+        <div class="file-upload-field">
           <input
             type="file"
             accept=".pem,.crt,.cer"
@@ -473,7 +473,7 @@ onUnmounted(() => {
         </div>
       </n-form-item>
       <n-form-item label="私钥文件">
-        <div style="width: 100%">
+        <div class="file-upload-field">
           <input
             type="file"
             accept=".pem,.key"
@@ -491,3 +491,9 @@ onUnmounted(() => {
     </FormDialog>
   </CertificateWorkspace>
 </template>
+
+<style scoped>
+.file-upload-field {
+  width: 100%;
+}
+</style>

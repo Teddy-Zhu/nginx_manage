@@ -65,9 +65,13 @@ async function toggle(module: Module, enabled: boolean) {
     });
     return;
   }
-  if (!window.confirm(`${enabled ? "启用" : "停用"}${module.name}的面板管理？`))
-    return;
-  await setModule(module, enabled);
+  dialog.warning({
+    title: `${enabled ? "启用" : "停用"}功能模块`,
+    content: `确认${enabled ? "启用" : "停用"}“${module.name}”的面板管理？`,
+    positiveText: "确认",
+    negativeText: "取消",
+    onPositiveClick: () => setModule(module, enabled),
+  });
 }
 onMounted(load);
 </script>

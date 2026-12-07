@@ -31,7 +31,6 @@ import {
 } from "naive-ui";
 import {
   useNodeAPI,
-  apiError,
   type ImageUpgradeTask,
   type ComponentCreateInput,
   type ComponentTask,
@@ -39,6 +38,7 @@ import {
   type ComponentOverview,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 import { taskStateLabel, taskStageSummary, taskStateTone } from "../utils/tasks";
 
@@ -46,7 +46,8 @@ const router = useRouter();
 const api = useNodeAPI(),
   route = useRoute(),
   session = useSession(),
-  { run, busy } = useAction();
+  { run, busy } = useAction(),
+  { notifyError } = useFeedback();
 const channel = ref<"stable" | "beta">("stable"),
   prerelease = computed(() => channel.value === "beta");
 let keyFor = useIdempotency();
@@ -54,7 +55,7 @@ const lastID = ref("");
 const choosingVersion = ref(false),
   showRelease = ref(false),
   showPrepared = ref(false),
-  workflowError = ref(""),
+  workflowFailed = ref(false),
   overview = ref<ComponentOverview | null>(null),
   targetVersion = ref<ComponentVersion | null>(null),
   currentVersion = ref<ComponentVersion | null>(null),
@@ -63,8 +64,7 @@ const preparations = ref<ComponentTask[]>([]),
   tasks = ref<ImageUpgradeTask[]>([]),
   selected = ref(
     typeof route.query.prepare === "string" ? route.query.prepare : "",
-  ),
-  error = ref("");
+  );
 const canWrite = computed(
   () =>
     !!session.me?.scopes.includes("components.manage") &&
@@ -249,7 +249,7 @@ function preparedLabel(task: ComponentTask) {
 }
 let workflowKey = useIdempotency();
 async function submit(input: ComponentCreateInput) {
-  workflowError.value = "";
+  workflowFailed.value = false;
   await run(async () => {
     try {
       const task = await api.createComponentTask(input, workflowKey(input), false);
@@ -261,7 +261,8 @@ async function submit(input: ComponentCreateInput) {
       if (input.input.action === "prepare") selected.value = task.id;
       workflowKey = useIdempotency();
     } catch (cause) {
-      workflowError.value = apiError(cause).message;
+      workflowFailed.value = true;
+      notifyError(cause);
     }
   });
   await load();
@@ -375,13 +376,12 @@ async function load(readVersion = false) {
       currentVersion.value = overview.value.versions?.nginx ?? null;
       currentEngine.value = overview.value.installation?.version ?? "";
     }
-    error.value = "";
     if (showRelease.value && preparedForRelease.value)
       selected.value = preparedForRelease.value.id;
     else if (!prepared.value.some((t) => t.id === selected.value))
       selected.value = prepared.value[0]?.id ?? "";
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "nginx-images-load" });
   } finally {
     reading.value = false;
   }
@@ -454,7 +454,7 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value);
     :title="targetVersion ? 'Nginx ' + (targetVersion.software_version || targetVersion.version) : '版本详情'"
   >
     <div class="page-stack">
-      <div class="button-row">
+      <div class="meta-row">
         <strong v-if="release">组件 {{ release.version }}</strong>
         <strong v-if="!targetVersion && engineVersion">Nginx {{ engineVersion }}</strong>
         <NTag v-if="preparedForRelease" type="success">
@@ -468,12 +468,12 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value);
       <p v-if="last && !preparedForRelease && taskStageSummary(last.stage, 'component.' + last.action, last.state)" class="muted">
         {{ taskStageSummary(last.stage, 'component.' + last.action, last.state) }}
       </p>
-      <NAlert v-if="workflowError || last?.error" type="error">
-        {{ workflowError || last?.error }}
-      </NAlert>
-      <NAlert v-if="engineMismatch" type="error">
+      <p v-if="last?.error" class="status-note is-error">
+        {{ last.error }}
+      </p>
+      <p v-if="engineMismatch" class="status-note is-error">
         发行包中的 Nginx 版本与所选版本不一致。
-      </NAlert>
+      </p>
       <NAlert v-else-if="release && !checked?.result?.runtime_ready" type="warning">
         当前服务器不满足此版本的运行条件。
       </NAlert>
@@ -484,7 +484,7 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value);
     <template #actions>
       <TaskLogButton v-if="last || checked" :task-id="(last ?? checked)!.id" />
       <NButton
-        v-if="!release && targetVersion && (workflowError || last?.state === 'failed')"
+        v-if="!release && targetVersion && (workflowFailed || last?.state === 'failed')"
         :disabled="busy || active"
         @click="check"
       >
@@ -546,56 +546,59 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value);
       </NButton>
     </template>
   </DetailDialog>
+  <Teleport defer to="#page-heading-actions">
+    <NButton :loading="reading" @click="load(true)">
+      刷新
+    </NButton>
+  </Teleport>
   <div class="page-stack">
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
     <section class="panel page-stack">
       <div class="toolbar">
-        <h2>Nginx 版本管理</h2>
-        <NButton :loading="reading" @click="load(true)">
-          刷新
-        </NButton>
-      </div>
-      <div v-if="currentEngine" class="button-row">
-        <span class="muted">已安装</span>
-        <strong>Nginx {{ currentEngine }}</strong>
-        <span v-if="currentVersion" class="muted">
-          组件 {{ currentVersion.version }}
-        </span>
+        <div v-if="currentEngine" class="meta-row">
+          <span>已安装</span>
+          <strong>Nginx {{ currentEngine }}</strong>
+          <span v-if="currentVersion">
+            组件 {{ currentVersion.version }}
+          </span>
+        </div>
+        <span v-else class="muted">尚未确认当前 Nginx 版本</span>
+        <div class="actions">
+          <NButton type="primary" :disabled="!canChooseVersion" @click="choosingVersion = true">
+            选择版本
+          </NButton>
+          <NButton :disabled="!release && !targetVersion" @click="openRelease">
+            版本详情
+          </NButton>
+          <NButton :disabled="!prepared.length" @click="showPrepared = true">
+            已准备镜像
+          </NButton>
+        </div>
       </div>
       <NAlert v-if="overview && !overview.available" type="warning">
         {{ overview.reason || "安装源暂不可用" }}
       </NAlert>
-      <div class="button-row">
-        <NButton type="primary" :disabled="!canChooseVersion" @click="choosingVersion = true">
-          选择版本
-        </NButton>
-        <NButton :disabled="!release && !targetVersion" @click="openRelease">
-          版本详情
-        </NButton>
-        <NButton :disabled="!prepared.length" @click="showPrepared = true">
-          已准备镜像
-        </NButton>
-      </div>
     </section>
     <section class="panel page-stack">
       <h2>更新记录</h2>
       <NEmpty v-if="!tasks.length" description="暂无更新记录" />
-      <article v-for="task in tasks" :key="task.id" class="panel page-stack">
-        <TaskLogButton :task-id="task.id" />
+      <article v-for="task in tasks" :key="task.id" class="record-card">
         <div class="toolbar">
-          <strong>{{ states[task.state] ?? "状态待确认" }}</strong><NTag
-            :type="
-              task.state === 'succeeded'
-                ? 'success'
-                : ['failed', 'recovery_required'].includes(task.state)
-                  ? 'warning'
-                  : 'info'
-            "
-          >
-            {{ stages[task.stage] ?? "正在处理" }}
-          </NTag>
+          <div class="inline-gap">
+            <strong>{{ states[task.state] ?? "状态待确认" }}</strong>
+            <NTag
+              :bordered="false"
+              :type="
+                task.state === 'succeeded'
+                  ? 'success'
+                  : ['failed', 'recovery_required'].includes(task.state)
+                    ? 'warning'
+                    : 'info'
+              "
+            >
+              {{ stages[task.stage] ?? "正在处理" }}
+            </NTag>
+          </div>
+          <TaskLogButton :task-id="task.id" />
         </div>
         <p class="muted">
           {{ date(task.created_at) }}
@@ -611,12 +614,13 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value);
           }}
         </p>
 
-        <NAlert
+        <p
           v-if="task.error"
-          :type="task.state === 'rolled_back' ? 'info' : 'warning'"
+          class="status-note"
+          :class="task.state === 'rolled_back' ? 'is-info' : 'is-warning'"
         >
           {{ task.error }}
-        </NAlert>
+        </p>
         <div v-if="canResume(task)">
           <NPopconfirm positive-text="继续更新" @positive-click="resume(task)">
             <template #trigger>

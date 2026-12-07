@@ -1,23 +1,24 @@
 <script setup lang="ts">
 import { nextTick, ref, useTemplateRef, watch } from "vue";
-import { NAlert, NButton, NEmpty, NModal, NSpin, useMessage } from "naive-ui";
+import { NButton, NEmpty, NModal, NSpin } from "naive-ui";
 import { apiError, useNodeAPI } from "../api/client";
 import { liveDisconnected } from "../api/live";
 import { copyText } from "../utils/copy";
+import { useFeedback } from "../composables/feedback";
 
 const show = defineModel<boolean>("show", { required: true });
 const props = defineProps<{ app: "frps" | "fail2ban"; name: string }>();
 const api = useNodeAPI();
-const message = useMessage();
+const { notifyError, notifySuccess } = useFeedback();
 const log = ref("");
-const error = ref("");
+const hasError = ref(false);
 const loading = ref(false);
 const paused = ref(false);
 const output = useTemplateRef("output");
 
 watch([show, () => props.app], () => {
   log.value = "";
-  error.value = "";
+  hasError.value = false;
   paused.value = false;
 });
 watch([show, () => props.app, paused], ([visible, app, freeze], _, cleanup) => {
@@ -32,7 +33,7 @@ watch([show, () => props.app, paused], ([visible, app, freeze], _, cleanup) => {
         const follow =
           !box || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
         log.value = text;
-        error.value = "";
+        hasError.value = false;
         loading.value = false;
         if (follow) {
           void nextTick(() => {
@@ -42,7 +43,10 @@ watch([show, () => props.app, paused], ([visible, app, freeze], _, cleanup) => {
         }
       },
       (failure) => {
-        if (failure.code !== "CANCELLED") error.value = failure.message;
+        if (failure.code !== "CANCELLED") {
+          hasError.value = true;
+          notifyError(failure, { key: `service-logs:${props.app}` });
+        }
         loading.value = false;
       },
     );
@@ -51,16 +55,18 @@ watch([show, () => props.app, paused], ([visible, app, freeze], _, cleanup) => {
       stop();
     });
   } catch (failure) {
-    error.value = apiError(failure).message;
+    const err = apiError(failure);
+    hasError.value = true;
+    notifyError(err, { key: `service-logs:${props.app}` });
     loading.value = false;
   }
 });
 async function copy() {
   try {
     await copyText(log.value);
-    message.success("日志已复制");
+    notifySuccess("日志已复制");
   } catch {
-    message.error("无法复制日志");
+    notifyError("无法复制日志");
   }
 }
 </script>
@@ -70,18 +76,18 @@ async function copy() {
     v-model:show="show"
     preset="card"
     :title="name + ' · 服务日志'"
-    style="width: 900px; max-width: calc(100vw - 32px)"
+    :style="{ width: '900px', maxWidth: 'calc(100vw - 32px)' }"
   >
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
-    <NAlert v-else-if="liveDisconnected && !paused" type="warning">
-      正在重新连接
-    </NAlert>
-    <NSpin v-if="!error || log" :show="loading && !liveDisconnected">
-      <pre v-if="log" ref="output" class="service-log">{{ log }}</pre>
-      <NEmpty v-else :description="loading ? '正在读取日志' : '暂无日志'" />
-    </NSpin>
+    <div class="page-stack">
+      <p v-if="liveDisconnected && !paused" class="status-note is-warning">
+        实时日志流已断开，正在尝试重新连接…
+      </p>
+      <NSpin v-if="!hasError || log" :show="loading && !liveDisconnected">
+        <pre v-if="log" ref="output" class="service-log">{{ log }}</pre>
+        <NEmpty v-else :description="loading ? '正在读取日志' : '暂无日志'" />
+      </NSpin>
+      <NEmpty v-else description="暂时无法读取服务日志" />
+    </div>
     <template #footer>
       <div class="button-row">
         <NButton @click="paused = !paused">
@@ -102,5 +108,12 @@ async function copy() {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.7;
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NAlert, NTag } from "naive-ui";
+import { NTag } from "naive-ui";
 import type { ComponentTask } from "../api/client";
 import type {
   RuntimeState,
@@ -22,18 +22,18 @@ defineEmits<{ operate: [action: SoftwareOperation] }>();
 </script>
 <template>
   <div class="page-stack">
-    <div class="button-row">
+    <div class="meta-row">
       <NTag :type="app.status.tone" :bordered="false">
         {{ app.status.label }}
       </NTag>
-      <span class="muted">{{ app.note }}</span>
+      <span>{{ app.note }}</span>
     </div>
-    <NAlert v-if="error" type="warning">
+    <p v-if="error" class="status-note is-warning">
       {{ error }}
-    </NAlert>
-    <NAlert v-if="task?.error" type="error">
+    </p>
+    <p v-if="task?.error" class="status-note is-error">
       上次操作未完成：{{ task.error }}
-    </NAlert>
+    </p>
     <SoftwareControls
       :versioned="app.versioned"
       :installed="app.installed"

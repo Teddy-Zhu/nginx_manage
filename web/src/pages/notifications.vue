@@ -42,16 +42,17 @@ import {
   type NotificationPolicy,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 const api = useNodeAPI();
 
 const { run, busy, message } = useAction(),
+  { notifyError } = useFeedback(),
   session = useSession(),
   idempotency = useIdempotency();
 const overview = ref<NotificationOverview | null>(null),
   events = ref<NotificationEvent[]>([]),
-  deliveries = ref<NotificationDelivery[]>([]),
-  error = ref("");
+  deliveries = ref<NotificationDelivery[]>([]);
 const channelFilter = ref(""),
   eventOffset = ref(0),
   deliveryOffset = ref(0),
@@ -285,10 +286,9 @@ async function fetchData() {
     }
     events.value = result[1];
     deliveries.value = result[2];
-    error.value = "";
   } catch (cause) {
     const e = apiError(cause);
-    if (e.code !== "CANCELLED") error.value = e.message;
+    if (e.code !== "CANCELLED") notifyError(e, { key: "notifications-load" });
   } finally {
     loading.value = false;
     if (refreshPending && !controller.signal.aborted) {
@@ -463,146 +463,145 @@ useLiveRefresh(api, ["notifications"], fetchData, () => busy.value);
 </script>
 
 <template>
-  <div class="toolbar">
-    <div class="actions">
-      <n-switch
-        :value="overview?.enabled ?? false"
-        :disabled="!canToggle || busy"
-        @update:value="toggle"
-      /><span>外部通知</span>
-    </div>
+  <Teleport defer to="#page-heading-actions">
     <div class="actions">
       <n-button :disabled="!canWrite || !overview" @click="editPolicy">
         通知策略
-      </n-button><n-button :loading="busy" @click="load">
+      </n-button>
+      <n-button :loading="busy" @click="load">
         刷新
       </n-button>
     </div>
-  </div>
-  <n-alert
-    v-if="error || overview?.health.reason"
-    type="warning"
-    :bordered="false"
-    class="notice"
-  >
-    {{ error || overview?.health.reason }}
-  </n-alert>
-  <n-alert
-    v-if="overview && !overview.enabled"
-    type="info"
-    :bordered="false"
-    class="notice"
-  >
-    外部通知已停用。待投递项在有效期内保留，恢复启用后继续处理。
-  </n-alert>
-  <n-alert
-    v-if="
-      overview &&
-        (overview.health.evicted_events || overview.health.dropped_deliveries)
-    "
-    type="warning"
-    :bordered="false"
-    class="notice"
-  >
-    已触发存储上限：清理 {{ overview.health.evicted_events }} 条较早事件，丢弃
-    {{ overview.health.dropped_deliveries }} 条未完成投递。
-  </n-alert>
-  <div class="stat-grid">
-    <div class="stat-card">
-      <span class="stat-label">通知渠道</span><strong>{{ overview?.channels.length ?? "—" }} / 16</strong>
+  </Teleport>
+  <div class="page-stack">
+    <div class="toolbar">
+      <div class="actions">
+        <n-switch
+          :value="overview?.enabled ?? false"
+          :disabled="!canToggle || busy"
+          @update:value="toggle"
+        />
+        <span>外部通知</span>
+      </div>
     </div>
-    <div class="stat-card">
-      <span class="stat-label">等待投递</span><strong>{{ overview?.health.pending ?? "—" }}</strong>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">投递失败</span><strong>{{ overview?.health.failed ?? "—" }}</strong>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">投递有效期</span><strong>{{ overview?.policy.policy.ttl_hours ?? "—" }} 小时</strong>
-    </div>
-  </div>
-  <section class="surface">
-    <div class="section-heading">
-      <h2>通知渠道</h2>
-      <n-button
-        type="primary"
-        :disabled="!canWrite || (overview?.channels.length ?? 16) >= 16"
-        @click="editChannel(null)"
-      >
-        新增渠道
-      </n-button>
-    </div>
-    <n-data-table
-      :columns="channelColumns"
-      :data="overview?.channels ?? []"
-      :scroll-x="1100"
-    />
-    <p class="muted">
-      修改或停用渠道会取消待投递通知。测试通知会发送到配置的接收目标。
+    <p v-if="overview?.health.reason" class="status-note is-warning">
+      {{ overview.health.reason }}
     </p>
-  </section>
-  <section class="surface">
-    <div class="section-heading">
-      <h2>投递记录</h2>
-      <n-select
-        v-model:value="channelFilter"
-        :disabled="loading"
-        :options="channelOptions"
-        style="width: 220px"
+    <n-alert
+      v-if="overview && !overview.enabled"
+      type="info"
+      :bordered="false"
+    >
+      外部通知已停用。待投递项在有效期内保留，恢复启用后继续处理。
+    </n-alert>
+    <n-alert
+      v-if="
+        overview &&
+          (overview.health.evicted_events || overview.health.dropped_deliveries)
+      "
+      type="warning"
+      :bordered="false"
+    >
+      已触发存储上限：清理 {{ overview.health.evicted_events }} 条较早事件，丢弃
+      {{ overview.health.dropped_deliveries }} 条未完成投递。
+    </n-alert>
+    <div class="stat-grid">
+      <div class="stat-card">
+        <span class="stat-label">通知渠道</span><strong>{{ overview?.channels.length ?? "—" }} / 16</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">等待投递</span><strong>{{ overview?.health.pending ?? "—" }}</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">投递失败</span><strong>{{ overview?.health.failed ?? "—" }}</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">投递有效期</span><strong>{{ overview?.policy.policy.ttl_hours ?? "—" }} 小时</strong>
+      </div>
+    </div>
+    <section class="surface page-stack">
+      <div class="section-heading">
+        <h2>通知渠道</h2>
+        <n-button
+          type="primary"
+          :disabled="!canWrite || (overview?.channels.length ?? 16) >= 16"
+          @click="editChannel(null)"
+        >
+          新增渠道
+        </n-button>
+      </div>
+      <n-data-table
+        :columns="channelColumns"
+        :data="overview?.channels ?? []"
+        :scroll-x="1100"
       />
-    </div>
-    <n-data-table
-      :loading="loading"
-      :columns="deliveryColumns"
-      :data="deliveries"
-      :scroll-x="1300"
-    />
-    <div class="pagination">
-      <n-button
-        :disabled="deliveryOffset === 0 || busy || loading"
-        @click="deliveryOffset = Math.max(0, deliveryOffset - 30)"
-      >
-        上一页
-      </n-button><span>第 {{ deliveryOffset / 30 + 1 }} 页</span><n-button
-        :disabled="
-          deliveries.length < 30 ||
-            deliveryOffset + 30 > 8192 ||
-            busy ||
-            loading
-        "
-        @click="deliveryOffset += 30"
-      >
-        下一页
-      </n-button>
-    </div>
-    <p class="muted">
-      投递失败后会自动重试，直到超过重试次数或有效期。
-    </p>
-  </section>
-  <section class="surface">
-    <h2>本机事件</h2>
-    <n-data-table
-      :loading="loading"
-      :columns="eventColumns"
-      :data="events"
-      :scroll-x="1400"
-    />
-    <div class="pagination">
-      <n-button
-        :disabled="eventOffset === 0 || busy || loading"
-        @click="eventOffset = Math.max(0, eventOffset - 30)"
-      >
-        上一页
-      </n-button><span>第 {{ eventOffset / 30 + 1 }} 页</span><n-button
-        :disabled="
-          events.length < 30 || eventOffset + 30 > 2048 || busy || loading
-        "
-        @click="eventOffset += 30"
-      >
-        下一页
-      </n-button>
-    </div>
-  </section>
+      <p class="muted">
+        修改或停用渠道会取消待投递通知。测试通知会发送到配置的接收目标。
+      </p>
+    </section>
+    <section class="surface page-stack">
+      <div class="section-heading">
+        <h2>投递记录</h2>
+        <n-select
+          v-model:value="channelFilter"
+          class="channel-filter-select"
+          :disabled="loading"
+          :options="channelOptions"
+        />
+      </div>
+      <n-data-table
+        :loading="loading"
+        :columns="deliveryColumns"
+        :data="deliveries"
+        :scroll-x="1300"
+      />
+      <div class="pagination">
+        <n-button
+          :disabled="deliveryOffset === 0 || busy || loading"
+          @click="deliveryOffset = Math.max(0, deliveryOffset - 30)"
+        >
+          上一页
+        </n-button><span>第 {{ deliveryOffset / 30 + 1 }} 页</span><n-button
+          :disabled="
+            deliveries.length < 30 ||
+              deliveryOffset + 30 > 8192 ||
+              busy ||
+              loading
+          "
+          @click="deliveryOffset += 30"
+        >
+          下一页
+        </n-button>
+      </div>
+      <p class="muted">
+        投递失败后会自动重试，直到超过重试次数或有效期。
+      </p>
+    </section>
+    <section class="surface page-stack">
+      <h2>本机事件</h2>
+      <n-data-table
+        :loading="loading"
+        :columns="eventColumns"
+        :data="events"
+        :scroll-x="1400"
+      />
+      <div class="pagination">
+        <n-button
+          :disabled="eventOffset === 0 || busy || loading"
+          @click="eventOffset = Math.max(0, eventOffset - 30)"
+        >
+          上一页
+        </n-button><span>第 {{ eventOffset / 30 + 1 }} 页</span><n-button
+          :disabled="
+            events.length < 30 || eventOffset + 30 > 2048 || busy || loading
+          "
+          @click="eventOffset += 30"
+        >
+          下一页
+        </n-button>
+      </div>
+    </section>
+  </div>
   <FormDialog
     :show="channelModal"
     :draft="form"
@@ -838,19 +837,8 @@ useLiveRefresh(api, ["notifications"], fetchData, () => busy.value);
 </template>
 
 <style scoped>
-.actions,
-.pagination {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.notice {
-  margin-bottom: 16px;
-}
-.pagination {
-  justify-content: flex-end;
-  margin-top: 20px;
+.channel-filter-select {
+  width: 220px;
 }
 .subscriptions {
   display: grid;

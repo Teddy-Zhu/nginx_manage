@@ -186,7 +186,7 @@ svg {
   display: block;
 }
 .grid line {
-  stroke: var(--border, #ddd);
+  stroke: var(--border-color);
   stroke-dasharray: 3 5;
 }
 text {
@@ -196,17 +196,17 @@ text {
 }
 .trend-line {
   fill: none;
-  stroke: #378a70;
+  stroke: var(--brand-primary);
   stroke-width: 2;
 }
 .trend-dot {
-  fill: #378a70;
+  fill: var(--brand-primary);
 }
 .trend-empty {
   min-height: 200px;
   display: grid;
   place-items: center;
-  color: var(--text-muted, #777);
+  color: var(--text-muted);
 }
 .trend-detail {
   min-height: 24px;

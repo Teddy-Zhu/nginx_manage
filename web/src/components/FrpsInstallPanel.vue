@@ -16,7 +16,6 @@ import {
   NTabPane,
   NTabs,
   NTag,
-  useMessage,
 } from "naive-ui";
 import {
   ApiError,
@@ -26,6 +25,8 @@ import {
   type SoftwareRequest,
 } from "../api/client";
 import { useSoftwareOperations } from "../composables/software";
+import { useFeedback } from "../composables/feedback";
+import { copyText } from "../utils/copy";
 import { useNodes } from "../stores/node";
 import { randomUUID } from "../utils/crypto";
 import type { PortRange } from "../utils/form";
@@ -36,12 +37,11 @@ import TaskLogButton from "./TaskLogButton.vue";
 import ComponentVersionDialog from "./ComponentVersionDialog.vue";
 
 const emit = defineEmits<{ changed: []; busy: [value: boolean] }>();
-const message = useMessage(),
+const { notifySuccess, notifyError } = useFeedback(),
   route = useRoute(),
   router = useRouter();
 const status = ref<FrpsStatus | null>(null),
-  reading = ref(false),
-  readError = ref("");
+  reading = ref(false);
 type SettingsTab = "connection" | "ports" | "web";
 const editing = ref(false),
   tab = ref<SettingsTab>("connection"),
@@ -140,27 +140,10 @@ function bytes(value: number) {
 }
 async function copy(value: string) {
   try {
-    if (window.isSecureContext && navigator.clipboard) {
-      await navigator.clipboard.writeText(value);
-    } else {
-      // The panel also supports HTTP, where the Clipboard API is unavailable.
-      const previous = document.activeElement;
-      const input = document.createElement("textarea");
-      input.value = value;
-      input.style.cssText = "position:fixed;left:-9999px;top:0";
-      document.body.append(input);
-      try {
-        input.focus();
-        input.select();
-        if (!document.execCommand("copy")) throw new Error("copy failed");
-      } finally {
-        input.remove();
-        if (previous instanceof window.HTMLElement) previous.focus();
-      }
-    }
-    message.success("已复制");
+    await copyText(value);
+    notifySuccess("已复制");
   } catch {
-    message.error("复制失败，请手动选择并复制");
+    notifyError("复制失败，请手动选择并复制");
   }
 }
 watch(processing, (value) => emit("busy", value));
@@ -171,12 +154,10 @@ async function load() {
     const result = await api.components();
     if (!result.frps) throw new Error("FRP 服务端管理暂时不可用");
     status.value = result.frps;
-    readError.value = "";
     emit("changed");
   } catch (error) {
     if (error instanceof ApiError && error.code === "CANCELLED") return;
-    readError.value =
-      error instanceof Error ? error.message : "无法读取 FRP 状态";
+    notifyError(error, { key: "frps-status-load" });
   } finally {
     reading.value = false;
   }
@@ -330,12 +311,9 @@ onMounted(load);
       </div>
     </div>
     <NSkeleton v-if="!status && reading" text :repeat="3" />
-    <NAlert v-if="readError" type="error">
-      {{ readError }}
-    </NAlert>
-    <NAlert v-if="status?.error" type="warning">
+    <p v-if="status?.error" class="status-note is-warning">
       {{ status.error }}
-    </NAlert>
+    </p>
     <template v-if="status?.installed">
       <div class="frps-metrics">
         <div v-for="item in metrics" :key="item.label" class="frps-metric">
@@ -407,9 +385,9 @@ onMounted(load);
         </NButton>
       </template>
     </NEmpty>
-    <NAlert v-if="last?.error" type="error">
+    <p v-if="last?.error" class="status-note is-error">
       {{ last.error }}
-    </NAlert>
+    </p>
     <div v-if="last" class="frps-task">
       <span class="muted">{{
         last.state === "succeeded"

@@ -47,12 +47,14 @@ import {
   type MonitoredService,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 import MetricTrend from "../components/MetricTrend.vue";
 const api = useNodeAPI();
 const { request } = api;
 
 const { run, busy } = useAction(),
+  { notifyError } = useFeedback(),
   session = useSession(),
   idempotency = useIdempotency();
 const latest = ref<MonitoringLatest | null>(null),
@@ -63,9 +65,7 @@ const edit = ref<MonitoringSettings | null>(null),
   modal = ref(false),
   selected = ref("cpu:total"),
   field = ref("usage_percent"),
-  hours = ref(1),
-  error = ref(""),
-  historyError = ref("");
+  hours = ref(1);
 const controller = new AbortController();
 let reading = false,
   historyController: AbortController | undefined;
@@ -258,10 +258,9 @@ async function readLatest() {
   reading = true;
   try {
     latest.value = await api.monitoringLatest(controller.signal);
-    error.value = "";
   } catch (cause) {
     const e = apiError(cause);
-    if (e.code !== "CANCELLED") error.value = e.message;
+    if (e.code !== "CANCELLED") notifyError(e, { key: "monitoring-latest" });
   } finally {
     reading = false;
   }
@@ -289,13 +288,12 @@ async function readHistory() {
     );
     if (active === historyController) {
       history.value = result;
-      historyError.value = "";
     }
   } catch (cause) {
     const e = apiError(cause);
     if (e.code !== "CANCELLED" && active === historyController) {
       history.value = null;
-      historyError.value = e.message;
+      notifyError(e, { key: "monitoring-history" });
     }
   }
 }
@@ -373,155 +371,154 @@ useLiveRefresh(
 </script>
 
 <template>
-  <div class="toolbar">
-    <div class="monitor-switch">
-      <n-switch
-        :value="latest?.enabled ?? false"
-        :disabled="!canToggle || busy"
-        @update:value="toggle"
-      /><span>资源监控</span><n-tag size="small" :type="latest?.stale ? 'warning' : 'success'">
-        {{
-          !latest?.sample ? "等待数据" : latest.stale ? "数据已过期" : "数据正常"
-        }}
-      </n-tag>
-    </div>
+  <Teleport defer to="#page-heading-actions">
     <div class="actions">
       <n-button :disabled="!canConfigure || !settings" @click="configure">
         采样与阈值
-      </n-button><n-button :loading="busy" @click="load">
+      </n-button>
+      <n-button :loading="busy" @click="load">
         刷新
       </n-button>
     </div>
-  </div>
-  <n-alert
-    v-if="error || latest?.reason"
-    type="warning"
-    :bordered="false"
-    class="notice"
-  >
-    {{ error || latest?.reason }}
-  </n-alert>
-  <n-alert
-    v-if="capability && !capability.available"
-    type="info"
-    :bordered="false"
-    class="notice"
-  >
-    {{ capability.reason }}
-  </n-alert>
-  <p class="muted">
-    {{
-      latest?.sample
-        ? `更新时间：${new Date(latest.sample.at * 1000).toLocaleString()}`
-        : "暂无监控数据"
-    }}
-  </p>
-
-  <div class="stat-grid">
-    <div v-for="card in cards" :key="card.label" class="stat-card">
-      <span class="stat-label">{{ card.label }}</span><strong>{{ card.value }}</strong>
-    </div>
-  </div>
-  <section class="surface">
-    <div class="section-heading">
-      <h2>资源趋势</h2>
-      <div class="trend-selectors">
-        <n-select
-          v-model:value="selected"
-          :options="options"
-          placeholder="指标维度"
-        /><n-select
-          v-model:value="field"
-          :options="fields"
-          placeholder="指标"
-        /><n-select
-          v-model:value="hours"
-          :options="[
-            { label: '最近 1 小时', value: 1 },
-            { label: '最近 6 小时', value: 6 },
-            { label: '最近 24 小时', value: 24 },
-          ]"
+  </Teleport>
+  <div class="page-stack">
+    <div class="toolbar">
+      <div class="monitor-switch">
+        <n-switch
+          :value="latest?.enabled ?? false"
+          :disabled="!canToggle || busy"
+          @update:value="toggle"
         />
+        <span>资源监控</span>
+        <n-tag size="small" :bordered="false" :type="latest?.stale ? 'warning' : 'success'">
+          {{
+            !latest?.sample ? "等待数据" : latest.stale ? "数据已过期" : "数据正常"
+          }}
+        </n-tag>
+      </div>
+      <span class="muted">
+        {{
+          latest?.sample
+            ? `更新时间：${new Date(latest.sample.at * 1000).toLocaleString()}`
+            : "暂无监控数据"
+        }}
+      </span>
+    </div>
+    <p v-if="latest?.reason" class="status-note is-warning">
+      {{ latest.reason }}
+    </p>
+    <n-alert
+      v-if="capability && !capability.available"
+      type="info"
+      :bordered="false"
+    >
+      {{ capability.reason }}
+    </n-alert>
+
+    <div class="stat-grid">
+      <div v-for="card in cards" :key="card.label" class="stat-card">
+        <span class="stat-label">{{ card.label }}</span><strong>{{ card.value }}</strong>
       </div>
     </div>
-    <n-alert v-if="historyError" type="warning">
-      {{ historyError }}
-    </n-alert>
-    <MetricTrend :history="history" :unit="unit" />
-  </section>
-  <n-alert
-    v-for="warning in latest?.sample?.warnings ?? []"
-    :key="warning"
-    type="info"
-    :bordered="false"
-    class="notice"
-  >
-    {{ warning }}
-  </n-alert>
-  <section v-if="latest?.conditions.length" class="surface">
-    <h2>资源阈值</h2>
-    <div
-      v-for="condition in latest.conditions"
-      :key="`${condition.kind}:${condition.id}`"
-      class="condition"
+    <section class="surface page-stack">
+      <div class="section-heading">
+        <h2>资源趋势</h2>
+        <div class="trend-selectors">
+          <n-select
+            v-model:value="selected"
+            :options="options"
+            placeholder="指标维度"
+          /><n-select
+            v-model:value="field"
+            :options="fields"
+            placeholder="指标"
+          /><n-select
+            v-model:value="hours"
+            :options="[
+              { label: '最近 1 小时', value: 1 },
+              { label: '最近 6 小时', value: 6 },
+              { label: '最近 24 小时', value: 24 },
+            ]"
+          />
+        </div>
+      </div>
+      <MetricTrend :history="history" :unit="unit" />
+    </section>
+    <n-alert
+      v-for="warning in latest?.sample?.warnings ?? []"
+      :key="warning"
+      type="info"
+      :bordered="false"
     >
-      <span>{{ labels[condition.kind] }} · {{ condition.label }}</span><n-tag
-        :type="
-          !condition.available
-            ? 'default'
-            : condition.active
-              ? 'error'
-              : 'success'
-        "
+      {{ warning }}
+    </n-alert>
+    <section v-if="latest?.conditions.length" class="surface">
+      <h2>资源阈值</h2>
+      <div
+        v-for="condition in latest.conditions"
+        :key="`${condition.kind}:${condition.id}`"
+        class="condition"
       >
-        {{
-          !condition.available
-            ? condition.active
-              ? "超限状态保留，等待采样"
-              : "等待采样"
-            : condition.active
-              ? "持续超限"
-              : condition.pending_at
-                ? "超限观察中"
-                : "正常"
-        }}
-      </n-tag><span>{{ number(condition.value, "%") }}</span>
-    </div>
-  </section>
-  <section class="surface">
-    <h2>本地文件系统</h2>
-    <p class="muted">
-      使用率基于普通用户可用空间；保留空间单独展示。
-    </p>
-    <n-data-table
-      :columns="fsColumns"
-      :data="kind('filesystem')"
-      :scroll-x="1000"
-    />
-  </section>
-  <section class="surface">
-    <h2>网络接口</h2>
-    <n-data-table
-      :columns="networkColumns"
-      :data="kind('network')"
-      :scroll-x="1000"
-    />
-  </section>
-  <section class="surface">
-    <h2>CPU 核心</h2>
-    <n-data-table
-      :columns="cpuColumns"
-      :data="kind('cpu').filter((m) => m.id !== 'total')"
-      :pagination="{ pageSize: 16 }"
-    />
-  </section>
-  <section class="surface">
-    <h2>服务状态</h2>
-    <n-data-table
-      :columns="serviceColumns"
-      :data="latest?.sample?.services ?? []"
-    />
-  </section>
+        <span>{{ labels[condition.kind] }} · {{ condition.label }}</span><n-tag
+          :type="
+            !condition.available
+              ? 'default'
+              : condition.active
+                ? 'error'
+                : 'success'
+          "
+        >
+          {{
+            !condition.available
+              ? condition.active
+                ? "超限状态保留，等待采样"
+                : "等待采样"
+              : condition.active
+                ? "持续超限"
+                : condition.pending_at
+                  ? "超限观察中"
+                  : "正常"
+          }}
+        </n-tag><span>{{ number(condition.value, "%") }}</span>
+      </div>
+    </section>
+    <section class="surface">
+      <h2>本地文件系统</h2>
+      <p class="muted">
+        使用率基于普通用户可用空间；保留空间单独展示。
+      </p>
+      <n-data-table
+        :columns="fsColumns"
+        :data="kind('filesystem')"
+        :scroll-x="1000"
+      />
+    </section>
+    <section class="surface">
+      <h2>网络接口</h2>
+      <n-data-table
+        :columns="networkColumns"
+        :data="kind('network')"
+        :scroll-x="1000"
+      />
+    </section>
+    <section class="surface">
+      <h2>CPU 核心</h2>
+      <n-data-table
+        :columns="cpuColumns"
+        :data="kind('cpu').filter((m) => m.id !== 'total')"
+        :pagination="{ pageSize: 16 }"
+        :scroll-x="560"
+      />
+    </section>
+    <section class="surface">
+      <h2>服务状态</h2>
+      <n-data-table
+        :columns="serviceColumns"
+        :data="latest?.sample?.services ?? []"
+        :scroll-x="560"
+      />
+    </section>
+  </div>
   <FormDialog
     :show="modal"
     :draft="edit"
@@ -613,15 +610,11 @@ useLiveRefresh(
 
 <style scoped>
 .monitor-switch,
-.actions,
 .condition {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-}
-.notice {
-  margin-bottom: 16px;
 }
 .stat-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -639,38 +632,18 @@ useLiveRefresh(
 .condition > span:first-child {
   min-width: 180px;
 }
-.threshold-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 24px;
-}
-fieldset {
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  margin: 12px 0;
-  padding: 16px;
-  min-width: 0;
-}
-.threshold-label {
-  margin-left: 10px;
-}
 @media (max-width: 760px) {
   .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .trend-selectors {
-    grid-template-columns: 1fr;
   }
   .section-heading {
     align-items: stretch;
     flex-direction: column;
   }
   .trend-selectors {
+    grid-template-columns: 1fr;
     flex-basis: auto;
     width: 100%;
-  }
-  .threshold-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

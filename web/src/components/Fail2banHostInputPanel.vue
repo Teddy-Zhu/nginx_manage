@@ -8,16 +8,16 @@ import {
   NTag,
 } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type Fail2banHostInputPreview,
 } from "../api/client";
+import { useFeedback } from "../composables/feedback";
 
 const api = useNodeAPI(),
+  { notifyError } = useFeedback(),
   controller = new AbortController();
 const view = ref<Fail2banHostInputPreview | null>(null),
-  busy = ref(false),
-  error = ref("");
+  busy = ref(false);
 let closed = false;
 const managers: Record<string, string> = {
   "direct-candidate": "直接管理候选",
@@ -73,13 +73,12 @@ const syncStates: Record<string, string> = {
 async function load() {
   if (busy.value) return;
   busy.value = true;
-  error.value = "";
   view.value = null;
   try {
     const result = await api.fail2banHostInput(controller.signal);
     if (!closed) view.value = result;
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "f2b-host-input" });
   } finally {
     if (!closed) busy.value = false;
   }
@@ -102,9 +101,6 @@ onUnmounted(() => {
     </div>
     <NAlert type="warning">
       宿主机入口动作适用于本机直连流量。代理和 Docker 转发须单独核对。
-    </NAlert>
-    <NAlert v-if="error" type="error">
-      {{ error }}
     </NAlert>
     <template v-if="view">
       <NAlert

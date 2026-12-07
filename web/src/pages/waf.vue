@@ -4,7 +4,7 @@
     "title": "网站防护",
     "nav": true,
     "order": 13,
-    "symbol": "◇",
+    "symbol": "⛨",
     "group": "网站服务",
     "software": "nginx"
   }
@@ -36,6 +36,7 @@ import {
   type NginxFeatures,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 const api = useNodeAPI();
 
 function emptyConfig(): WAFConfig {
@@ -54,10 +55,10 @@ function emptyConfig(): WAFConfig {
   };
 }
 const { run, busy } = useAction(),
+  { notifyWarning } = useFeedback(),
   keyFor = useIdempotency();
 const tree = ref<Tree | null>(null),
-  features = ref<NginxFeatures | null>(null),
-  capabilityError = ref("");
+  features = ref<NginxFeatures | null>(null);
 const selected = ref<WAFPolicy | null>(null),
   editing = ref(false),
   form = ref<WAFConfig>(emptyConfig()),
@@ -76,7 +77,6 @@ function has(name: string) {
 function unavailable(name: string) {
   return (
     features.value?.features[name]?.reason ||
-    capabilityError.value ||
     features.value?.reason ||
     "尚未确认模块能力"
   );
@@ -176,7 +176,9 @@ async function load() {
     ]);
     tree.value = current;
     features.value = report.data;
-    capabilityError.value = report.error;
+    if (report.error) {
+      notifyWarning(report.error, { key: "waf-nginx-features" });
+    }
     selected.value = null;
     editing.value = false;
   });
@@ -247,54 +249,56 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
 </script>
 
 <template>
-  <div class="toolbar" style="justify-content: flex-end">
+  <Teleport defer to="#page-heading-actions">
     <div class="inline-gap">
       <router-link :to="{ path: '/logs', query: { events: '1' } }">
         防护事件
       </router-link>
       <n-button :loading="busy" @click="load">
         刷新
-      </n-button><n-button type="primary" :disabled="busy" @click="open(null)">
+      </n-button>
+      <n-button type="primary" :disabled="busy" @click="open(null)">
         新建策略
       </n-button>
     </div>
-  </div>
-  <n-alert type="info" :bordered="false" style="margin-bottom: 20px">
-    策略需在
-    <router-link to="/nginx">
-      网站管理
-    </router-link> 中绑定站点并应用。IP
-    黑白名单复用
-    <router-link to="/access-lists">
-      网站黑白名单
-    </router-link>。同一策略的站点共享每来源限流额度；使用 CDN
-    或前置代理时，先配置可信代理来源和真实 IP 头。
-  </n-alert>
-  <n-alert
-    v-if="!coreAvailable"
-    type="warning"
-    :bordered="false"
-    style="margin-bottom: 20px"
-  >
-    {{
-      capabilityError ||
-        features?.reason ||
-        ["http", "map", "map_volatile", "rewrite"]
-          .filter((name) => !has(name))
-          .map(unavailable)
-          .join("；")
-    }}。可保存停用策略，启用前须确认模块能力。
-  </n-alert>
-  <section class="surface">
-    <div class="section-heading">
-      <h2>防护策略</h2>
-    </div>
-    <n-data-table
-      :columns="columns"
-      :data="tree?.waf_policies ?? []"
+  </Teleport>
+  <div class="page-stack">
+    <n-alert type="info" :bordered="false">
+      策略需在
+      <router-link to="/nginx">
+        网站管理
+      </router-link> 中绑定站点并应用。IP
+      黑白名单复用
+      <router-link to="/access-lists">
+        网站黑白名单
+      </router-link>。同一策略的站点共享每来源限流额度；使用 CDN
+      或前置代理时，先配置可信代理来源和真实 IP 头。
+    </n-alert>
+    <n-alert
+      v-if="!coreAvailable && features"
+      type="warning"
       :bordered="false"
-    />
-  </section>
+    >
+      {{
+        features.reason ||
+          ["http", "map", "map_volatile", "rewrite"]
+            .filter((name) => !has(name))
+            .map(unavailable)
+            .join("；")
+      }}。可保存停用策略，启用前须确认模块能力。
+    </n-alert>
+    <section class="surface">
+      <div class="section-heading">
+        <h2>防护策略</h2>
+      </div>
+      <n-data-table
+        :columns="columns"
+        :data="tree?.waf_policies ?? []"
+        :bordered="false"
+        :scroll-x="760"
+      />
+    </section>
+  </div>
   <FormDialog
     :show="editing"
     :title="selected ? '编辑防护策略' : '新建防护策略'"
@@ -309,7 +313,6 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
         v-if="selected && !selected.editable"
         type="warning"
         :bordered="false"
-        style="margin-bottom: 20px"
       >
         {{ selected.reason }}
       </n-alert>

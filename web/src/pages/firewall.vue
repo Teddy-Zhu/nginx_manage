@@ -12,18 +12,18 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { NAlert, NButton, NTag } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type FirewallObservation,
   type FirewallRuntime,
 } from "../api/client";
 import { useLiveRefresh } from "../composables/live";
+import { useFeedback } from "../composables/feedback";
 const api = useNodeAPI(),
+  { notifyError } = useFeedback(),
   controller = new AbortController();
 const observation = ref<FirewallObservation | null>(null),
   runtime = ref<FirewallRuntime | null>(null),
-  busy = ref(false),
-  error = ref("");
+  busy = ref(false);
 const changed = computed(
   () =>
     runtime.value?.operation &&
@@ -48,10 +48,9 @@ async function load() {
     if (!controller.signal.aborted) {
       observation.value = view;
       runtime.value = state;
-      error.value = "";
     }
   } catch (failure) {
-    if (!controller.signal.aborted) error.value = apiError(failure).message;
+    if (!controller.signal.aborted) notifyError(failure, { key: "firewall-status" });
   } finally {
     if (!controller.signal.aborted) busy.value = false;
   }
@@ -61,20 +60,16 @@ onUnmounted(() => controller.abort());
 useLiveRefresh(api, ["tasks", "firewall", "listener"], load, () => busy.value);
 </script>
 <template>
+  <Teleport defer to="#page-heading-actions">
+    <NButton :loading="busy" @click="load">
+      刷新状态
+    </NButton>
+  </Teleport>
   <div class="page-stack">
-    <div class="section-heading">
-      <h2>防火墙状态</h2>
-      <NButton :loading="busy" @click="load">
-        刷新状态
-      </NButton>
-    </div>
-    <NAlert v-if="error" type="error">
-      暂时无法读取防火墙状态，请稍后重试。
-    </NAlert>
     <section class="panel page-stack">
       <div class="section-heading">
         <h3>本工具的规则</h3>
-        <NTag :type="applied ? 'success' : 'default'">
+        <NTag :type="applied ? 'success' : 'default'" :bordered="false">
           {{
             !runtime
               ? "正在读取"
@@ -94,7 +89,8 @@ useLiveRefresh(api, ["tasks", "firewall", "listener"], load, () => busy.value);
           <NButton type="primary">
             管理规则
           </NButton>
-        </RouterLink><RouterLink to="/firewall-apply">
+        </RouterLink>
+        <RouterLink to="/firewall-apply">
           <NButton>应用与确认变更</NButton>
         </RouterLink>
       </div>
@@ -102,7 +98,7 @@ useLiveRefresh(api, ["tasks", "firewall", "listener"], load, () => busy.value);
     <section v-if="observation" class="panel page-stack">
       <h3>已有防火墙</h3>
       <p>{{ systemStatus }}</p>
-      <NAlert type="info">
+      <NAlert type="info" :bordered="false">
         系统已有规则会继续生效。存在规则冲突时，修改前会要求确认。
       </NAlert>
       <p v-if="observation.at" class="muted">
@@ -114,7 +110,8 @@ useLiveRefresh(api, ["tasks", "firewall", "listener"], load, () => busy.value);
       <div class="button-row">
         <RouterLink to="/tasks">
           查看防火墙操作
-        </RouterLink><RouterLink to="/logs">
+        </RouterLink>
+        <RouterLink to="/logs">
           查看服务日志
         </RouterLink>
       </div>

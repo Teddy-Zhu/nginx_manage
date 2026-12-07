@@ -245,7 +245,7 @@ const columns: DataTableColumns<Binding> = [
   <n-alert
     v-for="warning in plan.warnings"
     :key="warning"
-    type="info"
+    type="warning"
     :bordered="false"
     class="notice"
   >
@@ -255,9 +255,3 @@ const columns: DataTableColumns<Binding> = [
     规则检查通过，可应用变更。
   </p>
 </template>
-
-<style scoped>
-.digest {
-  overflow-wrap: anywhere;
-}
-</style>

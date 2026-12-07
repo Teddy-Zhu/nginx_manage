@@ -4,7 +4,7 @@
     "title": "软件商店",
     "nav": true,
     "order": 20,
-    "symbol": "◇",
+    "symbol": "⊞",
     "group": "应用管理"
   }
 }
@@ -29,6 +29,7 @@ import {
   type ComponentTask,
 } from "../api/client";
 import { useLiveRefresh } from "../composables/live";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 import { softwareTaskActive, softwareTaskLabel } from "../utils/software";
 import SoftwareCard from "../components/SoftwareCard.vue";
@@ -40,18 +41,14 @@ import TaskLogButton from "../components/TaskLogButton.vue";
 const api = useNodeAPI(),
   route = useRoute(),
   router = useRouter(),
-  session = useSession();
+  session = useSession(),
+  { notifyError } = useFeedback();
 const overview = ref<ComponentOverview | null>(null),
   tasks = ref<ComponentTask[]>([]);
 const readingOverview = ref(false),
   readingTasks = ref(false),
-  loaded = ref(false),
-  overviewError = ref(""),
-  taskError = ref("");
+  loaded = ref(false);
 const reading = computed(() => readingOverview.value || readingTasks.value);
-const error = computed(() =>
-  [overviewError.value, taskError.value].filter(Boolean).join("、"),
-);
 const search = ref(""),
   statusFilter = ref("all");
 const selected = ref<string | null>(null),
@@ -109,11 +106,10 @@ function loadOverview() {
     .components(controller.signal)
     .then((value) => {
       overview.value = value;
-      overviewError.value = "";
     })
     .catch((failure: unknown) => {
       if (!controller.signal.aborted)
-        overviewError.value = `软件列表：${apiError(failure).message}`;
+        notifyError(`软件列表：${apiError(failure).message}`, { key: "components-overview" });
     })
     .finally(() => {
       overviewRequest = undefined;
@@ -145,14 +141,13 @@ async function loadTasks() {
     tasks.value = [...previous.values()].sort(
       (a, b) => b.created_at - a.created_at,
     );
-    taskError.value = "";
     if (settled) {
       await overviewRequest;
       await loadOverview();
     }
   } catch (failure) {
     if (!controller.signal.aborted)
-      taskError.value = `操作记录：${apiError(failure).message}`;
+      notifyError(`操作记录：${apiError(failure).message}`, { key: "components-tasks" });
   } finally {
     readingTasks.value = false;
   }
@@ -195,9 +190,9 @@ useLiveRefresh(api, ["tasks"], loadTasks, () => readingTasks.value);
     </NButton>
   </Teleport>
   <div class="page-stack">
-    <NAlert v-if="error || overview?.component_error" type="error">
-      {{ error || overview?.component_error }}
-    </NAlert>
+    <p v-if="overview?.component_error" class="status-note is-warning">
+      {{ overview.component_error }}
+    </p>
     <NAlert v-if="active" type="info" :bordered="false">
       有软件操作正在执行。
     </NAlert>
@@ -291,7 +286,7 @@ useLiveRefresh(api, ["tasks"], loadTasks, () => readingTasks.value);
     v-model:show="showHistory"
     preset="card"
     title="软件操作记录"
-    style="width: 760px; max-width: calc(100vw - 32px)"
+    :style="{ width: '760px', maxWidth: 'calc(100vw - 32px)' }"
   >
     <div class="software-history page-stack">
       <article

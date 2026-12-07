@@ -36,11 +36,13 @@ import {
   type BackupPolicy,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 
 const api = useNodeAPI(),
   session = useSession(),
-  { run, busy } = useAction();
+  { run, busy } = useAction(),
+  { notifyError } = useFeedback();
 const manualOpen = ref(false),
   policyOpen = ref(false);
 const manualBaseline = ref(""),
@@ -48,7 +50,6 @@ const manualBaseline = ref(""),
 const manualSnapshot = computed(() => JSON.stringify(form));
 const policySnapshot = computed(() => JSON.stringify(policy));
 const view = ref<BackupOverview | null>(null),
-  error = ref(""),
   uncertain = ref(false),
   policyVersion = ref(0);
 const canRead = computed(() =>
@@ -147,10 +148,9 @@ async function load() {
     const result = await api.backups();
     if (closed) return;
     view.value = result;
-    error.value = "";
     if (!policyOpen.value) setPolicy(result.policy);
   } catch (cause) {
-    if (!closed) error.value = apiError(cause).message;
+    if (!closed) notifyError(cause, { key: "backups-load" });
   }
 }
 async function create() {
@@ -233,9 +233,6 @@ useLiveRefresh(api, ["tasks", "backups"], load);
       需要备份读取权限。
     </NAlert>
     <template v-else>
-      <NAlert v-if="error" type="error">
-        {{ error }}
-      </NAlert>
       <NAlert type="info">
         备份包含系统数据、凭据和证书，请将备份与恢复密钥分开保存。在不同服务器之间迁移配置，可使用
         <RouterLink to="/migrations">
@@ -456,11 +453,9 @@ useLiveRefresh(api, ["tasks", "backups"], load);
                   : "正在准备文件"
               }}</span><span>到期 {{ date(record.expires_at) }}</span>
             </div>
-            <NAlert v-if="record.error" type="warning">
-              {{
-                record.error
-              }}
-            </NAlert>
+            <p v-if="record.error" class="status-note is-warning">
+              {{ record.error }}
+            </p>
 
             <div class="button-row">
               <NButton

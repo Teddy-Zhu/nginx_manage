@@ -408,9 +408,9 @@ useLiveRefresh(
 <template>
   <CertificateWorkspace>
     <div class="cert-heading">
-      <div>
-        <h2>申请与续期</h2>
-      </div>
+      <p class="muted">
+        配置自动申请参数，查看签发记录与续期状态。
+      </p>
       <div class="cert-actions">
         <n-button :loading="busy" @click="load">
           刷新

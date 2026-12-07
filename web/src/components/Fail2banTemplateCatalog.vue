@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from "vue";
-import { NAlert, NButton, NTag } from "naive-ui";
+import { NButton, NTag } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type Fail2banTemplate,
   type Fail2banTemplateCheck,
 } from "../api/client";
+import { useFeedback } from "../composables/feedback";
 
 const props = defineProps<{
   templates: Fail2banTemplate[];
   checks?: Fail2banTemplateCheck[];
 }>();
 const api = useNodeAPI(),
+  { notifyError } = useFeedback(),
   controller = new AbortController();
 const checking = ref(false),
-  error = ref(""),
   local = ref<Fail2banTemplateCheck[]>([]);
 let closed = false;
 const latest = computed(() => {
@@ -38,7 +38,6 @@ const latest = computed(() => {
 async function check() {
   if (checking.value || !props.templates.length) return;
   checking.value = true;
-  error.value = "";
   try {
     const value = await api.checkFail2banTemplates(
       { templates: props.templates.map((template) => template.id) },
@@ -46,7 +45,7 @@ async function check() {
     );
     if (!closed) local.value = value;
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "f2b-template-check" });
   } finally {
     if (!closed) checking.value = false;
   }
@@ -69,9 +68,6 @@ onUnmounted(() => {
         验证内置模板
       </NButton>
     </div>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
     <div
       v-for="template in templates"
       :key="template.id"
@@ -104,11 +100,11 @@ onUnmounted(() => {
           {{ new Date(latest.get(template.id)!.at * 1000).toLocaleString() }}
         </p>
 
-        <NAlert v-if="latest.get(template.id)!.reason" type="warning">
+        <p v-if="latest.get(template.id)!.reason" class="status-note is-warning">
           {{
             latest.get(template.id)!.reason
           }}
-        </NAlert>
+        </p>
         <p v-if="latest.get(template.id)!.available" class="muted">
           实际匹配地址：{{
             latest.get(template.id)!.matched_ips.join(", ") || "无"

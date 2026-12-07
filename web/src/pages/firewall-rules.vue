@@ -47,6 +47,7 @@ import {
   type GeoIPState,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 import { randomUUID } from "../utils/crypto";
 import { countryOptions, countryName } from "../utils/countries";
@@ -61,6 +62,7 @@ const api = useNodeAPI(),
   session = useSession(),
   dialog = useDialog();
 const { run, busy, message } = useAction(),
+  { notifyWarning, notifyError } = useFeedback(),
   keyFor = useIdempotency();
 const stored = ref<FirewallPolicyView | null>(null),
   policy = ref<FirewallPolicy>({ backend: "direct-nftables", rules: [] });
@@ -74,11 +76,9 @@ const activeTab = ref("rules"),
     { from: 80, to: null },
     { from: 443, to: null },
   ]),
-  sources = ref<string[]>([]),
-  formError = ref("");
+  sources = ref<string[]>([]);
 const checkOpen = ref(false);
-const formBusy = ref(false),
-  checkError = ref("");
+const formBusy = ref(false);
 const quickBusy = ref<"management" | "ssh" | "web" | null>(null);
 const controller = new AbortController();
 onUnmounted(() => controller.abort());
@@ -207,7 +207,6 @@ function reorder(rules: FirewallRule[]) {
   try {
     policy.value.rules = orderRules(rules);
     preview.value = null;
-    checkError.value = "";
     return true;
   } catch (error) {
     message.error(apiError(error).message);
@@ -295,7 +294,6 @@ function add() {
     { from: 443, to: null },
   ];
   sources.value = [];
-  formError.value = "";
   editing.value = {
     id: randomUUID(),
     name: "",
@@ -320,7 +318,6 @@ function edit(rule: FirewallRule) {
     to: p.from === p.to ? null : p.to,
   }));
   sources.value = kind.value === "country" ? [] : [...rule.sources];
-  formError.value = "";
 }
 function changeKind(value: string) {
   kind.value = value;
@@ -336,9 +333,8 @@ function changeKind(value: string) {
 async function commitRule() {
   if (!editing.value || formBusy.value) return;
   const value = structuredClone(toRaw(editing.value));
-  formError.value = "";
   if (!value.name.trim()) {
-    formError.value = "请填写规则名称";
+    notifyWarning("请填写规则名称");
     return;
   }
   if (value.protocol === "any") value.ports = [{ from: 1, to: 65535 }];
@@ -348,7 +344,7 @@ async function commitRule() {
       portRanges.value.length > 16 ||
       portRanges.value.some((p) => p.from === null)
     ) {
-      formError.value = "请填写 1–16 个端口或端口范围";
+      notifyWarning("请填写 1–16 个端口或端口范围");
       return;
     }
     const ports = portRanges.value.map((p) => ({
@@ -365,22 +361,22 @@ async function commitRule() {
           p.to < p.from,
       )
     ) {
-      formError.value = "端口须为 1–65535，结束端口不能小于起始端口";
+      notifyWarning("端口须为 1–65535，结束端口不能小于起始端口");
       return;
     }
     value.ports = ports;
   }
   if (kind.value === "country") {
     if (value.scope !== "host_input") {
-      formError.value = "国家名单仅支持服务器入站访问";
+      notifyWarning("国家名单仅支持服务器入站访问");
       return;
     }
     if (!value.countries?.length) {
-      formError.value = "请选择国家或地区";
+      notifyWarning("请选择国家或地区");
       return;
     }
     if (policy.value.backend !== "direct-nftables") {
-      formError.value = "当前环境暂不支持国家地址集合";
+      notifyWarning("当前环境暂不支持国家地址集合");
       return;
     }
     const old = policy.value.rules.find((rule) => rule.id === value.id);
@@ -390,7 +386,7 @@ async function commitRule() {
         JSON.stringify([...value.countries].sort())
     ) {
       if (!geoip.value?.ready) {
-        formError.value = "请先在 GeoIP 数据中更新数据源";
+        notifyWarning("请先在 GeoIP 数据中更新数据源");
         return;
       }
       formBusy.value = true;
@@ -402,7 +398,7 @@ async function commitRule() {
         value.sources = result.sources;
         value.geoip_updated_at = result.updated_at;
       } catch (error) {
-        formError.value = apiError(error).message;
+        notifyError(error);
         return;
       } finally {
         formBusy.value = false;
@@ -410,7 +406,7 @@ async function commitRule() {
     }
     value.sources = familySources(value.sources, value.family);
     if (!value.sources.length) {
-      formError.value = "所选国家没有当前地址类型的数据";
+      notifyWarning("所选国家没有当前地址类型的数据");
       return;
     }
   } else {
@@ -419,7 +415,7 @@ async function commitRule() {
     value.sources =
       kind.value === "address" ? [...new Set(cleanList(sources.value))] : [];
     if (kind.value === "address" && !value.sources.length) {
-      formError.value = "请添加 IP 地址或网段";
+      notifyWarning("请添加 IP 地址或网段");
       return;
     }
   }
@@ -485,7 +481,6 @@ const columns: DataTableColumns<FirewallRule> = [
         "onUpdate:value": (value: boolean) => {
           rule.enabled = value;
           preview.value = null;
-          checkError.value = "";
         },
       }),
   },
@@ -569,7 +564,6 @@ async function load() {
     else if (canWrite.value)
       message.error(`GeoIP 配置读取失败：${apiError(data.reason).message}`);
     preview.value = null;
-    checkError.value = "";
   });
 }
 function refresh() {
@@ -595,11 +589,9 @@ async function save(confirmConflicts = false) {
       stored.value = saved;
       policy.value = structuredClone(saved.policy);
       preview.value = null;
-      checkError.value = "";
       message.success("规则已保存，应用变更后生效");
     } catch (error) {
       const failure = apiError(error);
-      checkError.value = failure.message;
       if (!confirmConflicts && failure.code === "FIREWALL_RULE_CONFLICT") {
         const checked = JSON.stringify(data);
         dialog.warning({
@@ -696,106 +688,105 @@ onMounted(load);
       </RouterLink>
     </n-space>
   </Teleport>
-  <n-alert v-if="dirty" type="warning" :show-icon="false">
-    有未保存的规则修改，保存并应用后生效。<n-button
-      v-if="activeTab !== 'rules'"
-      text
-      type="primary"
-      style="margin-left: 12px"
-      @click="activeTab = 'rules'"
-    >
-      前往规则管理
-    </n-button>
-  </n-alert>
-  <div class="firewall-card surface">
-    <n-tabs v-model:value="activeTab" type="line" animated>
-      <n-tab-pane name="rules" tab="规则管理">
-        <div class="section-toolbar">
-          <div>
-            <div class="section-title">
-              <h2>访问规则</h2>
-              <n-tag size="small" :bordered="false">
-                {{ policy.rules.length }} 条
-              </n-tag>
-              <n-tag size="small" :bordered="false">
-                {{ modeLabel }}
-              </n-tag>
-            </div>
-            <p class="muted">
-              从上到下依次匹配，首条命中的规则生效。
-            </p>
-          </div>
-          <n-space align="center" :size="12">
-            <NButton :disabled="busy || dirty || !stored?.version" @click="check">
-              检查已保存规则
-            </NButton>
-            <n-dropdown
-              trigger="click"
-              placement="bottom-end"
-              :options="shortcutOptions"
-              :disabled="busy || !canWrite || !stored"
-              @select="selectShortcut"
-            >
-              <n-button
-                :loading="quickBusy !== null"
-                :disabled="busy || !canWrite || !stored"
-              >
-                快捷添加
-                <span aria-hidden="true" class="shortcut-arrow">▾</span>
-              </n-button>
-            </n-dropdown>
-            <n-button
-              type="primary"
-              secondary
-              :disabled="busy || !canWrite || !stored"
-              @click="add"
-            >
-              添加规则
-            </n-button>
-          </n-space>
-        </div>
-        <n-alert v-if="checkError" type="error" :show-icon="false">
-          {{
-            checkError
-          }}
-        </n-alert>
-        <n-data-table
-          :columns="columns"
-          :data="policy.rules"
-          :row-key="(rule: FirewallRule) => rule.id"
-          :scroll-x="900"
+  <div class="page-stack">
+    <n-alert v-if="dirty" type="warning" :show-icon="false">
+      <div class="inline-gap">
+        <span>有未保存的规则修改，保存并应用后生效。</span>
+        <n-button
+          v-if="activeTab !== 'rules'"
+          text
+          type="primary"
+          @click="activeTab = 'rules'"
         >
-          <template #empty>
-            <div class="rules-empty">
-              <span class="empty-symbol" aria-hidden="true">≡</span>
-              <strong>还没有防火墙规则</strong>
-              <p>点击“添加规则”，设置端口或 IP 黑白名单。</p>
+          前往规则管理
+        </n-button>
+      </div>
+    </n-alert>
+    <div class="firewall-card surface">
+      <n-tabs v-model:value="activeTab" type="line" animated>
+        <n-tab-pane name="rules" tab="规则管理">
+          <div class="section-toolbar">
+            <div>
+              <div class="section-title">
+                <h2>访问规则</h2>
+                <n-tag size="small" :bordered="false">
+                  {{ policy.rules.length }} 条
+                </n-tag>
+                <n-tag size="small" :bordered="false">
+                  {{ modeLabel }}
+                </n-tag>
+              </div>
+              <p class="muted">
+                从上到下依次匹配，首条命中的规则生效。
+              </p>
             </div>
-          </template>
-        </n-data-table>
-        <p v-if="observation && !observation.writable" class="muted">
-          {{ observation.reason }}
-        </p>
-      </n-tab-pane>
-      <n-tab-pane v-if="canWrite" name="geoip" tab="GeoIP 数据源">
-        <GeoIPSourcePanel
-          :state="geoip"
-          :writable="canWrite"
-          :countries="countries"
-          @changed="geoip = $event"
-          @updated="updateCountryRules"
-        />
-      </n-tab-pane>
-    </n-tabs>
+            <n-space align="center" :size="12">
+              <NButton :disabled="busy || dirty || !stored?.version" @click="check">
+                检查已保存规则
+              </NButton>
+              <n-dropdown
+                trigger="click"
+                placement="bottom-end"
+                :options="shortcutOptions"
+                :disabled="busy || !canWrite || !stored"
+                @select="selectShortcut"
+              >
+                <n-button
+                  :loading="quickBusy !== null"
+                  :disabled="busy || !canWrite || !stored"
+                >
+                  快捷添加
+                  <span aria-hidden="true" class="shortcut-arrow">▾</span>
+                </n-button>
+              </n-dropdown>
+              <n-button
+                type="primary"
+                secondary
+                :disabled="busy || !canWrite || !stored"
+                @click="add"
+              >
+                添加规则
+              </n-button>
+            </n-space>
+          </div>
+          <n-data-table
+            :columns="columns"
+            :data="policy.rules"
+            :row-key="(rule: FirewallRule) => rule.id"
+            :scroll-x="900"
+          >
+            <template #empty>
+              <div class="rules-empty">
+                <span class="empty-symbol" aria-hidden="true">≡</span>
+                <strong>还没有防火墙规则</strong>
+                <p>点击“添加规则”，设置端口或 IP 黑白名单。</p>
+              </div>
+            </template>
+          </n-data-table>
+          <p v-if="observation && !observation.writable" class="muted rules-note">
+            {{ observation.reason }}
+          </p>
+        </n-tab-pane>
+        <n-tab-pane v-if="canWrite" name="geoip" tab="GeoIP 数据源">
+          <GeoIPSourcePanel
+            :state="geoip"
+            :writable="canWrite"
+            :countries="countries"
+            @changed="geoip = $event"
+            @updated="updateCountryRules"
+          />
+        </n-tab-pane>
+      </n-tabs>
+    </div>
   </div>
   <DetailDialog v-model:show="checkOpen" title="防火墙规则检查">
     <div v-if="preview" class="page-stack">
       <NAlert :type="preview.compiled ? 'success' : 'warning'">
         {{ preview.compiled ? "规则检查通过" : "规则检查未通过" }}
       </NAlert>
-      <NAlert v-for="error in preview.errors" :key="error" type="error">
+      <p v-for="error in preview.errors" :key="error" class="status-note is-error">
         {{ error }}
-      </NAlert>
+      </p>
     </div>
     <template #actions>
       <RouterLink to="/firewall">
@@ -812,9 +803,7 @@ onMounted(load);
     @cancel="editing = null"
   >
     <div v-if="editing" class="settings-stack">
-      <n-alert v-if="formError" type="error">
-        {{ formError }}
-      </n-alert><SettingsSection title="规则信息">
+      <SettingsSection title="规则信息">
         <div class="settings-fields">
           <n-form-item :show-feedback="false" label="规则类型">
             <n-select
@@ -938,10 +927,10 @@ onMounted(load);
   justify-items: center;
   gap: 10px;
   padding: 36px 16px;
-  color: #7b8680;
+  color: var(--text-muted);
 }
 .rules-empty strong {
-  color: #4d5f54;
+  color: var(--text-secondary);
   font-size: 14px;
   font-weight: 500;
 }
@@ -955,11 +944,11 @@ onMounted(load);
   height: 48px;
   margin-bottom: 4px;
   border-radius: 50%;
-  background: #f0f6f2;
-  color: #88a697;
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
   font-size: 28px;
 }
-:deep(.n-alert) {
-  margin-bottom: 16px;
+.rules-note {
+  margin-top: 12px;
 }
 </style>

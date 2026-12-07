@@ -13,6 +13,7 @@ import {
   type Fail2banAddressTaskStatus,
 } from "../api/client";
 import { useSession } from "../stores/session";
+import { useFeedback } from "../composables/feedback";
 
 const props = defineProps<{
   engineOwner: "managed" | "existing";
@@ -22,13 +23,11 @@ const props = defineProps<{
 }>();
 const api = useNodeAPI(),
   session = useSession(),
+  { notifyError, notifySuccess } = useFeedback(),
   controller = new AbortController();
 const ip = ref(""),
   status = ref<Fail2banAddressStatus | null>(null);
 const tasks = ref<Fail2banAddressTaskStatus[]>([]);
-const error = ref(""),
-  historyError = ref(""),
-  notice = ref("");
 const checking = ref(false),
   busy = ref(false),
   reading = ref(false),
@@ -100,7 +99,6 @@ async function inspect() {
   const value = ip.value.trim(),
     version = ++queryVersion;
   checking.value = true;
-  error.value = "";
   status.value = null;
   try {
     const result = await api.fail2banAddress(
@@ -114,7 +112,7 @@ async function inspect() {
     );
     if (!closed && version === queryVersion) status.value = result;
   } catch (e) {
-    if (!closed && version === queryVersion) error.value = apiError(e).message;
+    if (!closed && version === queryVersion) notifyError(e, { key: "f2b-addr-inspect" });
   } finally {
     if (!closed) checking.value = false;
   }
@@ -132,7 +130,6 @@ async function refresh() {
     if (closed) return;
     tasks.value = result;
     loaded.value = true;
-    historyError.value = "";
     if (
       result.some(
         (task) =>
@@ -144,7 +141,7 @@ async function refresh() {
       await inspect();
   } catch (e) {
     if (!closed) {
-      historyError.value = apiError(e).message;
+      notifyError(e, { key: "f2b-addr-history" });
       loaded.value = false;
     }
   } finally {
@@ -175,7 +172,6 @@ async function change(action: "ban" | "unban") {
     };
   }
   busy.value = true;
-  error.value = "";
   try {
     const result = await api.changeFail2banAddress(
       pending.value.input,
@@ -183,13 +179,13 @@ async function change(action: "ban" | "unban") {
     );
     if (closed) return;
     pending.value = null;
-    notice.value = `操作任务已创建：${result.task_id}`;
+    notifySuccess(`操作任务已创建：${result.task_id}`);
     status.value = null;
     await refresh();
   } catch (e) {
     if (!closed) {
       const failure = apiError(e);
-      error.value = failure.message;
+      notifyError(failure);
       if (failure.status >= 400 && failure.status < 500) pending.value = null;
     }
   } finally {
@@ -209,12 +205,6 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
 <template>
   <section class="surface page-stack">
     <h4>手动封禁与解封</h4>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
-    <NAlert v-if="notice" type="info">
-      {{ notice }}
-    </NAlert>
     <NAlert v-if="pending" type="warning">
       提交结果待确认，可继续原操作。
     </NAlert>
@@ -298,9 +288,6 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
         刷新记录
       </NButton>
     </div>
-    <NAlert v-if="historyError" type="error">
-      {{ historyError }}
-    </NAlert>
     <p v-if="active">
       存在尚未结束的手动操作，完成后可提交新操作。
     </p>
@@ -315,9 +302,9 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
         {{ new Date(task.created_at * 1000).toLocaleString() }}
       </p>
 
-      <NAlert v-if="task.error" type="warning">
+      <p v-if="task.error" class="status-note is-warning">
         {{ task.error }}
-      </NAlert>
+      </p>
       <template v-if="task.result">
         <p>
           {{ submissionNames[task.result.submission] }} · 状态{{

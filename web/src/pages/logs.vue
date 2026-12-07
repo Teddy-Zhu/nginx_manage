@@ -3,7 +3,7 @@
   "meta": {
     "title": "日志管理",
     "nav": true,
-    "order": 41,
+    "order": 42,
     "symbol": "▤",
     "group": "系统管理"
   }
@@ -38,11 +38,13 @@ import {
   type LogSource,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 const api = useNodeAPI();
 const { downloadLogFile, followLogs } = api;
 
 const route = useRoute(),
   { run, busy, message } = useAction(),
+  { notifyError } = useFeedback(),
   policyKey = useIdempotency();
 const sources = ref<LogSource[]>([]),
   policies = ref<LogPolicyView[]>([]),
@@ -51,7 +53,6 @@ const sources = ref<LogSource[]>([]),
   category = ref("all");
 const rows = ref<LogRow[]>([]),
   result = ref<LogPage>(),
-  error = ref(""),
   following = ref(false),
   queried = ref(false);
 const policyOpen = ref(false),
@@ -121,7 +122,6 @@ function reset() {
   result.value = undefined;
   rows.value = [];
   queried.value = false;
-  error.value = "";
 }
 function query(): LogQuery {
   if (!selected.value) throw new Error("请选择日志来源");
@@ -205,7 +205,6 @@ function follow() {
     release(current.cursor);
     current.cursor = "";
     following.value = true;
-    error.value = "";
     closeStream = followLogs(
       { ...current },
       (page, reset) => {
@@ -214,7 +213,7 @@ function follow() {
       (cause) => {
         if (token !== generation) return;
         stop();
-        error.value = cause.message;
+        notifyError(cause, { key: "logs-follow" });
       },
     );
   });
@@ -351,166 +350,172 @@ onUnmounted(reset);
 </script>
 
 <template>
-  <div class="toolbar">
-    <div class="inline-gap">
-      <n-button :loading="busy" @click="run(load)">
-        刷新来源
-      </n-button><n-select
-        v-model:value="policyScope"
-        style="width: 180px"
-        :options="
-          policies.map((item) => ({
-            label: item.scope === 'system' ? '系统日志策略' : 'Nginx 日志策略',
-            value: item.scope,
-          }))
-        "
-      /><n-button :disabled="!policy" @click="editPolicy">
-        轮转与保留
-      </n-button>
-    </div>
-    <span class="muted">{{ sources.length }} 个来源 ·
-      {{ Math.round((policy?.bytes ?? 0) / 1048576) }} MiB</span>
-  </div>
-  <n-alert v-if="policy?.warning" type="warning" :bordered="false">
-    {{
-      policy.warning
-    }}
-  </n-alert>
-  <n-empty
-    v-if="!sources.length"
-    description="暂无可用日志，请检查服务器管理服务"
-  />
-  <template v-else>
-    <n-form
-      class="log-filters"
-      label-placement="top"
-      @submit.prevent="search()"
-    >
-      <n-form-item label="分类">
-        <n-select
-          v-model:value="category"
-          :options="[
-            { label: '全部', value: 'all' },
-            { label: 'HTTP', value: 'http' },
-            { label: 'Stream', value: 'stream' },
-            { label: '全局', value: 'global' },
-            { label: '应用', value: 'application' },
-            { label: '安全', value: 'security' },
-            { label: '任务', value: 'task' },
-          ]"
-        />
-      </n-form-item>
-      <n-form-item label="日志来源">
-        <n-select v-model:value="selected" :options="sourceOptions" filterable />
-      </n-form-item>
-      <n-form-item label="查询模式">
-        <n-select
-          v-model:value="filter.mode"
-          :options="[
-            { label: '最近', value: 'recent' },
-            { label: '历史', value: 'history' },
-          ]"
-        />
-      </n-form-item>
-      <n-form-item label="开始时间">
-        <input v-model="filter.from" type="datetime-local" required />
-      </n-form-item>
-      <n-form-item label="结束时间">
-        <input v-model="filter.until" type="datetime-local" />
-      </n-form-item>
-      <n-form-item v-if="structured" :label="stream ? '会话状态' : 'HTTP 状态'">
-        <n-input-number
-          v-model:value="filter.status"
-          :min="100"
-          :max="599"
-          :precision="0"
-          clearable
-        />
-      </n-form-item>
-      <n-form-item v-if="structured" label="来源 IP">
-        <n-input v-model:value="filter.ip" placeholder="数值 IP" />
-      </n-form-item>
-      <n-form-item v-if="http" label="路径前缀">
-        <n-input
-          v-model:value="filter.path"
-          placeholder="/api/"
-          :maxlength="256"
-        />
-      </n-form-item>
-      <n-form-item label="关键字">
-        <n-input v-model:value="filter.keyword" :maxlength="256" />
-      </n-form-item>
+  <div class="page-stack">
+    <section class="surface page-stack">
+      <div class="toolbar">
+        <div class="inline-gap">
+          <n-button :loading="busy" @click="run(load)">
+            刷新来源
+          </n-button>
+          <n-select
+            v-model:value="policyScope"
+            class="log-policy-select"
+            :options="
+              policies.map((item) => ({
+                label: item.scope === 'system' ? '系统日志策略' : 'Nginx 日志策略',
+                value: item.scope,
+              }))
+            "
+          />
+          <n-button :disabled="!policy" @click="editPolicy">
+            轮转与保留
+          </n-button>
+        </div>
+        <span class="muted">{{ sources.length }} 个来源 ·
+          {{ Math.round((policy?.bytes ?? 0) / 1048576) }} MiB</span>
+      </div>
+      <n-alert v-if="policy?.warning" type="warning" :bordered="false">
+        {{ policy.warning }}
+      </n-alert>
+      <n-empty
+        v-if="!sources.length"
+        description="暂无可用日志，请检查服务器管理服务"
+      />
+      <template v-else>
+        <n-form
+          class="log-filters"
+          label-placement="top"
+          @submit.prevent="search()"
+        >
+          <n-form-item label="分类">
+            <n-select
+              v-model:value="category"
+              :options="[
+                { label: '全部', value: 'all' },
+                { label: 'HTTP', value: 'http' },
+                { label: 'Stream', value: 'stream' },
+                { label: '全局', value: 'global' },
+                { label: '应用', value: 'application' },
+                { label: '安全', value: 'security' },
+                { label: '任务', value: 'task' },
+              ]"
+            />
+          </n-form-item>
+          <n-form-item label="日志来源">
+            <n-select v-model:value="selected" :options="sourceOptions" filterable />
+          </n-form-item>
+          <n-form-item label="查询模式">
+            <n-select
+              v-model:value="filter.mode"
+              :options="[
+                { label: '最近', value: 'recent' },
+                { label: '历史', value: 'history' },
+              ]"
+            />
+          </n-form-item>
+          <n-form-item label="开始时间">
+            <input v-model="filter.from" type="datetime-local" required />
+          </n-form-item>
+          <n-form-item label="结束时间">
+            <input v-model="filter.until" type="datetime-local" />
+          </n-form-item>
+          <n-form-item v-if="structured" :label="stream ? '会话状态' : 'HTTP 状态'">
+            <n-input-number
+              v-model:value="filter.status"
+              :min="100"
+              :max="599"
+              :precision="0"
+              clearable
+            />
+          </n-form-item>
+          <n-form-item v-if="structured" label="来源 IP">
+            <n-input v-model:value="filter.ip" placeholder="数值 IP" />
+          </n-form-item>
+          <n-form-item v-if="http" label="路径前缀">
+            <n-input
+              v-model:value="filter.path"
+              placeholder="/api/"
+              :maxlength="256"
+            />
+          </n-form-item>
+          <n-form-item label="关键字">
+            <n-input v-model:value="filter.keyword" :maxlength="256" />
+          </n-form-item>
 
-      <n-form-item v-if="http" label="防护原因 / 事件">
-        <n-input v-model:value="filter.reason" :maxlength="256" />
-      </n-form-item>
-      <n-form-item v-if="http" label="事件范围">
-        <n-checkbox v-model:checked="filter.events">
-          仅防护事件
-        </n-checkbox>
-      </n-form-item>
-    </n-form>
-    <n-alert v-if="source?.sensitive" type="warning" :bordered="false">
-      日志可能包含访问地址等敏感信息，请妥善保管导出的文件。
-    </n-alert>
-    <n-alert v-if="source?.reason" type="warning" :bordered="false">
-      {{
-        source.reason
-      }}
-    </n-alert>
-    <div class="toolbar">
-      <n-button
-        type="primary"
-        :loading="busy"
-        :disabled="!selected"
-        @click="search()"
+          <n-form-item v-if="http" label="防护原因 / 事件">
+            <n-input v-model:value="filter.reason" :maxlength="256" />
+          </n-form-item>
+          <n-form-item v-if="http" label="事件范围">
+            <n-checkbox v-model:checked="filter.events">
+              仅防护事件
+            </n-checkbox>
+          </n-form-item>
+        </n-form>
+        <n-alert v-if="source?.sensitive" type="warning" :bordered="false">
+          日志可能包含访问地址等敏感信息，请妥善保管导出的文件。
+        </n-alert>
+        <n-alert v-if="source?.reason" type="warning" :bordered="false">
+          {{ source.reason }}
+        </n-alert>
+        <div class="actions">
+          <n-button
+            type="primary"
+            :loading="busy"
+            :disabled="!selected"
+            @click="search()"
+          >
+            查询
+          </n-button>
+          <n-button
+            :disabled="!result?.more || following || busy"
+            @click="search(true)"
+          >
+            下一页
+          </n-button>
+          <n-button
+            v-if="!following"
+            :disabled="
+              !queried || filter.mode !== 'recent' || !!filter.until || busy
+            "
+            @click="follow"
+          >
+            实时跟随
+          </n-button>
+          <n-button v-else @click="stop">
+            停止跟随
+          </n-button>
+          <n-button :disabled="busy || !selected" @click="download">
+            下载日志
+          </n-button>
+        </div>
+      </template>
+    </section>
+    <section v-if="sources.length" class="surface page-stack">
+      <n-alert
+        v-if="result?.gap || result?.notice"
+        :type="result?.gap ? 'warning' : 'info'"
+        :bordered="false"
       >
-        查询
-      </n-button><n-button
-        :disabled="!result?.more || following || busy"
-        @click="search(true)"
-      >
-        下一页
-      </n-button><n-button
-        v-if="!following"
-        :disabled="
-          !queried || filter.mode !== 'recent' || !!filter.until || busy
-        "
-        @click="follow"
-      >
-        实时跟随
-      </n-button><n-button v-else @click="stop">
-        停止跟随
-      </n-button><n-button :disabled="busy || !selected" @click="download">
-        下载日志
-      </n-button>
-    </div>
-    <n-alert v-if="error" type="error" :bordered="false">
-      {{ error }}
-    </n-alert>
-    <n-alert
-      v-if="result?.gap || result?.notice"
-      :type="result?.gap ? 'warning' : 'info'"
-      :bordered="false"
-    >
-      {{
-        result?.notice || "日志范围存在缺口，请缩小时间范围后查询历史。"
-      }}
-    </n-alert>
-    <p v-if="queried" class="muted">
-      当前 {{ rows.length }} 行 · 本页扫描
-      {{ Math.ceil((result?.scanned_bytes ?? 0) / 1024) }} KiB · 跳过
-      {{ result?.skipped ?? 0 }} 行<span v-if="following">
-        · 正在跟随，最多保留最近 200 行</span>
-    </p>
-    <n-data-table
-      :columns="columns"
-      :data="rows"
-      max-height="clamp(220px, 55dvh, 680px)"
-      :scroll-x="http ? 2200 : stream ? 1250 : 950"
-      :bordered="false"
-    />
-  </template>
+        {{ result?.notice || "日志范围存在缺口，请缩小时间范围后查询历史。" }}
+      </n-alert>
+      <div class="toolbar">
+        <h3>查询结果</h3>
+        <span v-if="queried" class="muted">
+          当前 {{ rows.length }} 行 · 本页扫描
+          {{ Math.ceil((result?.scanned_bytes ?? 0) / 1024) }} KiB · 跳过
+          {{ result?.skipped ?? 0 }} 行<span v-if="following">
+            · 正在跟随，最多保留最近 200 行</span>
+        </span>
+      </div>
+      <n-data-table
+        :columns="columns"
+        :data="rows"
+        max-height="clamp(220px, 55dvh, 680px)"
+        :scroll-x="http ? 2200 : stream ? 1250 : 950"
+        :bordered="false"
+      />
+    </section>
+  </div>
   <FormDialog
     :show="policyOpen"
     :draft="policyInput"
@@ -520,7 +525,7 @@ onUnmounted(reset);
     @submit="savePolicy"
     @cancel="policyOpen = false"
   >
-    <template v-if="policy && policyInput">
+    <div v-if="policy && policyInput" class="page-stack">
       <n-alert type="info" :bordered="false">
         轮转设置只清理历史日志。当前日志可能暂时超过限额。
       </n-alert>
@@ -531,39 +536,39 @@ onUnmounted(reset);
             : "日志当前由其他工具管理，暂不支持在面板中修改轮转设置。"
         }}
       </n-alert>
-
-      <n-form-item
-        v-for="field in policyFields"
-        :key="field.key"
-        :label="field.label"
-      >
-        <n-input-number
-          :value="policyInput.policy[field.key]"
-          :disabled="!policy.editable"
-          :min="field.min"
-          :max="field.max"
-          :precision="0"
-          @update:value="policyNumber(field.key, $event)"
-        />
-      </n-form-item>
-      <n-form-item label="压缩已关闭历史文件">
-        <n-switch
-          v-model:value="policyInput.policy.compress"
-          :disabled="!policy.editable"
-        />
-      </n-form-item>
-    </template>
+      <div class="form-grid">
+        <n-form-item
+          v-for="field in policyFields"
+          :key="field.key"
+          :label="field.label"
+        >
+          <n-input-number
+            :value="policyInput.policy[field.key]"
+            :disabled="!policy.editable"
+            :min="field.min"
+            :max="field.max"
+            :precision="0"
+            @update:value="policyNumber(field.key, $event)"
+          />
+        </n-form-item>
+        <n-form-item class="full-width" label="压缩已关闭历史文件">
+          <n-switch
+            v-model:value="policyInput.policy.compress"
+            :disabled="!policy.editable"
+          />
+        </n-form-item>
+      </div>
+    </div>
   </FormDialog>
 </template>
 
 <style scoped>
+.log-policy-select {
+  width: 180px;
+}
 .log-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 0 16px;
-  margin-top: 16px;
-}
-.n-alert {
-  margin: 16px 0;
 }
 </style>

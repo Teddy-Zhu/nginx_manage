@@ -4,8 +4,8 @@
     "title": "远程服务管理",
     "nav": true,
     "localOnly": true,
-    "order": 43,
-    "symbol": "◎",
+    "order": 44,
+    "symbol": "☍",
     "group": "系统管理"
   }
 }
@@ -27,14 +27,15 @@ import {
 } from "naive-ui";
 import { useNodeAPI, apiError, type NodeConnection } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 import NodePairing from "../components/NodePairing.vue";
 const api = useNodeAPI();
 
 const session = useSession(),
-  { run, busy, message } = useAction();
+  { run, busy, message } = useAction(),
+  { notifyError } = useFeedback();
 const nodes = ref<NodeConnection[]>([]),
-  error = ref(""),
   selected = ref<string[]>([]),
   checking = ref<string[]>([]);
 const adding = ref(false);
@@ -75,10 +76,9 @@ async function load() {
       selected.value = selected.value.filter((id) =>
         result.some((n) => n.id === id && !n.removed_at),
       );
-      error.value = "";
     }
   } catch (cause) {
-    if (!closed) error.value = apiError(cause).message;
+    if (!closed) notifyError(cause, { key: "nodes-load" });
   }
 }
 async function create() {
@@ -147,9 +147,6 @@ onUnmounted(() => {
       需要远程服务管理权限。
     </NAlert>
     <template v-else>
-      <NAlert v-if="error" type="error">
-        {{ error }}
-      </NAlert>
       <section class="panel page-stack">
         <div class="toolbar">
           <h2>远程服务器</h2>
@@ -201,9 +198,9 @@ onUnmounted(() => {
             <div class="record-meta">
               <span>最近检查 {{ date(node.checked_at) }}</span><span>授权到期 {{ date(node.expires_at) }}</span>
             </div>
-            <NAlert v-if="node.error" type="warning">
+            <p v-if="node.error" class="status-note is-warning">
               {{ node.error }}
-            </NAlert>
+            </p>
 
             <div class="button-row">
               <NButton
@@ -288,7 +285,7 @@ onUnmounted(() => {
           填写目标服务器地址和专用 API 密钥，密钥至少需要读取权限。
         </p>
       </FormDialog>
-      <section v-if="removed.length">
+      <section v-if="removed.length" class="panel page-stack">
         <h3>已删除的连接</h3>
         <div class="record-list">
           <article v-for="node in removed" :key="node.id" class="record-card">

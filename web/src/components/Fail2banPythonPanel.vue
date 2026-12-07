@@ -20,6 +20,7 @@ import {
   type Fail2banPythonTaskStatus,
 } from "../api/client";
 import { useSession } from "../stores/session";
+import { useFeedback } from "../composables/feedback";
 
 const props = defineProps<{
   moduleEnabled: boolean;
@@ -29,6 +30,7 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [] }>();
 const api = useNodeAPI(),
   session = useSession(),
+  { notifyError, notifySuccess } = useFeedback(),
   controller = new AbortController();
 const tasks = ref<Fail2banPythonTaskStatus[]>([]);
 const pending = ref<{ input: Fail2banPythonTaskInput; key: string } | null>(
@@ -40,9 +42,6 @@ const selected = ref(""),
 const reading = ref(false),
   busy = ref(false),
   loaded = ref(false);
-const error = ref(""),
-  historyError = ref(""),
-  notice = ref("");
 const accepted = ref(new Set<string>());
 const activeStates = new Set([
   "queued",
@@ -127,7 +126,6 @@ async function refresh() {
     if (closed) return;
     tasks.value = result;
     loaded.value = true;
-    historyError.value = "";
     clock.value = Date.now();
     if (!plans.value.some((item) => item.value === selected.value))
       selected.value = plans.value[0]?.value ?? "";
@@ -142,7 +140,7 @@ async function refresh() {
     for (const task of result) accepted.value.delete(task.id);
   } catch (cause) {
     if (!closed) {
-      historyError.value = apiError(cause).message;
+      notifyError(cause, { key: "f2b-python-history" });
       loaded.value = false;
     }
   } finally {
@@ -163,14 +161,12 @@ async function submit(input?: Fail2banPythonTaskInput) {
         chosen.value.expires_at * 1000 <= Date.now())
     ) {
       clock.value = Date.now();
-      error.value = "依赖计划已过期，请重新生成计划";
+      notifyError("依赖计划已过期，请重新生成计划");
       return;
     }
     pending.value = { input: { ...input }, key: randomUUID() };
   }
   busy.value = true;
-  error.value = "";
-  notice.value = "";
   try {
     const result = await api.changeFail2banPython(
       pending.value.input,
@@ -179,12 +175,12 @@ async function submit(input?: Fail2banPythonTaskInput) {
     if (closed) return;
     accepted.value.add(result.task_id);
     pending.value = null;
-    notice.value = "操作已提交，请查看执行进度。";
+    notifySuccess("操作已提交，请查看执行进度。");
     await refresh();
   } catch (cause) {
     if (!closed) {
       const failure = apiError(cause);
-      error.value = failure.message;
+      notifyError(failure);
       if ([400, 409, 413, 422].includes(failure.status)) pending.value = null;
       else await refresh();
     }
@@ -231,15 +227,6 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
     <p v-if="currentAt">
       状态快照 {{ new Date(currentAt * 1000).toLocaleString() }}
     </p>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
-    <NAlert v-if="notice" type="info">
-      {{ notice }}
-    </NAlert>
-    <NAlert v-if="historyError" type="warning">
-      任务记录读取失败：{{ historyError }}
-    </NAlert>
     <NAlert v-if="pending" type="warning">
       提交结果待确认。
       <NButton size="small" :loading="busy" @click="submit()">
@@ -304,7 +291,7 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
         </p>
         <TaskLogButton :task-id="task.id" />
         <p>{{ task.id }}</p>
-        <p v-if="task.error || task.result?.error">
+        <p v-if="task.error || task.result?.error" class="error-text">
           {{ task.error || task.result?.error }}
         </p>
       </article>
@@ -326,13 +313,13 @@ table {
 }
 th,
 td {
-  padding: 0.6rem;
-  border-bottom: 1px solid var(--border-color, #8884);
+  padding: 10px;
+  border-bottom: 1px solid var(--border-color);
   vertical-align: top;
 }
 .package-digest {
-  max-width: 14rem;
+  max-width: 224px;
   overflow-wrap: anywhere;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 </style>

@@ -6,15 +6,15 @@ import { liveTopicScopes } from "../api/live";
 import { currentOperation, operationVisible } from "../stores/operation";
 import { useSession } from "../stores/session";
 import { isTaskActive, taskStageSummary, taskStateLabel, taskStateTone } from "../utils/tasks";
+import { useFeedback } from "../composables/feedback";
 
 const session = useSession();
+const { notifyError } = useFeedback();
 const task = ref<Task | null>(null);
 const rows = ref<LogRow[]>([]);
 const softwareLog = ref(""),
   softwareMessage = ref("");
-const statusError = ref(""),
-  logError = ref(""),
-  softwareError = ref(""),
+const logError = ref(""),
   logNotice = ref("");
 const reading = ref(false),
   clock = ref(Date.now());
@@ -85,11 +85,7 @@ watch(
     task.value = null;
     rows.value = [];
     softwareLog.value = softwareMessage.value = "";
-    statusError.value =
-      logError.value =
-      softwareError.value =
-      logNotice.value =
-        "";
+    logError.value = logNotice.value = "";
     reading.value = false;
     const operation = currentOperation.value;
     if (!operationVisible.value || !operation?.taskId) return;
@@ -116,7 +112,6 @@ watch(
         }
         operation.state = value.state;
         clock.value = Date.now();
-        statusError.value = "";
         if (canReadLogs.value) {
           if (
             value.kind === "component.software" &&
@@ -134,10 +129,9 @@ watch(
                 details?.result?.runtime_reason ||
                 details?.result?.software?.message ||
                 "";
-              softwareError.value = "";
             } catch (error) {
               if (current.signal.aborted) return;
-              softwareError.value = apiError(error).message;
+              notifyError(error, { key: `operation-software-log:${operation.taskId}` });
             }
           }
           try {
@@ -178,20 +172,25 @@ watch(
                   logError.value = "";
                 },
                 (cause) => {
-                  if (!current.signal.aborted) logError.value = cause.message;
+                  if (!current.signal.aborted) {
+                    logError.value = cause.message;
+                    notifyError(cause, { key: `operation-follow-log:${operation.taskId}` });
+                  }
                 },
               );
             }
             if (!current.signal.aborted) logError.value = "";
           } catch (cause) {
-            if (!current.signal.aborted)
-              logError.value = apiError(cause).message;
+            if (!current.signal.aborted) {
+              const err = apiError(cause);
+              logError.value = err.message;
+              notifyError(err, { key: `operation-log-sources:${operation.taskId}` });
+            }
           }
         }
       } catch (cause) {
         if (!current.signal.aborted) {
-          const error = apiError(cause);
-          statusError.value = error.message;
+          notifyError(cause, { key: `operation-status:${operation.taskId}` });
         }
       } finally {
         if (!current.signal.aborted) {
@@ -267,15 +266,13 @@ onUnmounted(stop);
           <NSpin size="small" />
           <span>读取任务状态</span>
         </div>
-        <NAlert v-if="statusError" type="warning" title="任务状态暂不可用">
-          {{ statusError }}
-        </NAlert>
-        <NAlert
+        <p
           v-if="task?.last_error"
-          :type="task.state === 'failed' ? 'error' : 'warning'"
+          class="status-note"
+          :class="task.state === 'failed' ? 'is-error' : 'is-warning'"
         >
           {{ task.last_error }}
-        </NAlert>
+        </p>
         <p v-if="needsAttention" class="muted action-hint">
           请返回任务来源页面{{ task?.state === "waiting_confirmation" ? "确认" : "恢复" }}。
         </p>
@@ -302,17 +299,14 @@ onUnmounted(stop);
           <p v-else-if="!logError" class="muted">
             暂无进度记录
           </p>
-          <NAlert v-if="logError || logNotice" type="warning">
-            {{ logError || logNotice }}
-          </NAlert>
+          <p v-if="logNotice" class="status-note is-warning">
+            {{ logNotice }}
+          </p>
         </section>
         <details v-if="canReadLogs && softwareLog" class="program-output">
           <summary>程序输出</summary>
           <pre>{{ softwareLog }}</pre>
         </details>
-        <p v-if="canReadLogs && softwareError" class="muted">
-          程序输出暂不可用 · {{ softwareError }}
-        </p>
       </template>
     </div>
     <template #footer>
@@ -413,7 +407,7 @@ onUnmounted(stop);
   font-variant-numeric: tabular-nums;
 }
 .log-error {
-  color: #b42318;
+  color: var(--status-error);
 }
 .operation-log li.log-error::before {
   background: currentColor;

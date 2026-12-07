@@ -14,19 +14,17 @@ import {
   type Fail2banUpgradeTaskStatus,
 } from "../api/client";
 import { useSession } from "../stores/session";
+import { useFeedback } from "../composables/feedback";
 
 const props = defineProps<{ moduleEnabled: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
 const api = useNodeAPI(),
   session = useSession(),
+  { notifyError, notifySuccess } = useFeedback(),
   controller = new AbortController();
 const preparations = ref<ComponentTask[]>([]),
   tasks = ref<Fail2banUpgradeTaskStatus[]>([]);
-const selected = ref(""),
-  error = ref(""),
-  historyError = ref(""),
-  assetsError = ref(""),
-  notice = ref("");
+const selected = ref("");
 const reading = ref(false),
   assetsReading = ref(false),
   loaded = ref(false),
@@ -197,10 +195,9 @@ async function loadAssets() {
     if (!closed) {
       preparations.value = result;
       clock.value = Date.now();
-      assetsError.value = "";
     }
   } catch (e) {
-    if (!closed) assetsError.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "f2b-upgrade-assets" });
   } finally {
     if (!closed) assetsReading.value = false;
   }
@@ -220,7 +217,6 @@ async function refresh() {
     if (closed) return;
     tasks.value = result;
     loaded.value = true;
-    historyError.value = "";
     if (
       result.some(
         (task) =>
@@ -232,7 +228,7 @@ async function refresh() {
     for (const task of result) accepted.value.delete(task.id);
   } catch (e) {
     if (!closed) {
-      historyError.value = apiError(e).message;
+      notifyError(e, { key: "f2b-upgrade-history" });
       loaded.value = false;
     }
   } finally {
@@ -248,7 +244,6 @@ async function submit(input?: Fail2banUpgradeInput) {
     pending.value = { input: { ...input }, key: randomUUID() };
   }
   busy.value = true;
-  error.value = "";
   try {
     const result = await api.changeFail2banUpgrade(
       pending.value.input,
@@ -258,12 +253,12 @@ async function submit(input?: Fail2banUpgradeInput) {
     accepted.value.add(result.task_id);
     pending.value = null;
     loaded.value = false;
-    notice.value = "操作已提交，请查看执行进度。";
+    notifySuccess("操作已提交，请查看执行进度。");
     await refresh();
   } catch (e) {
     if (!closed) {
       const failure = apiError(e);
-      error.value = failure.message;
+      notifyError(failure);
       if (failure.status >= 400 && failure.status < 500) pending.value = null;
     }
   } finally {
@@ -275,7 +270,7 @@ function sourceInput(action: "check" | "prepare"): Fail2banUpgradeInput | null {
     result = item?.task.result;
   if (!item || !result?.release) return null;
   if (result.release.expires_at * 1000 <= Date.now()) {
-    error.value = "候选签名计划已过期，请重新准备组件";
+    notifyError("候选签名计划已过期，请重新准备组件");
     clock.value = Date.now();
     return null;
   }
@@ -357,15 +352,6 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
         准备组件
       </RouterLink>
     </div>
-    <NAlert v-if="assetsError" type="error">
-      {{ assetsError }}
-    </NAlert>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
-    <NAlert v-if="notice" type="info">
-      {{ notice }}
-    </NAlert>
     <NButton
       v-if="pending"
       :disabled="reading"
@@ -427,9 +413,6 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
         已提交更新，请查看更新结果。
       </p>
     </section>
-    <NAlert v-if="historyError" type="error">
-      {{ historyError }}
-    </NAlert>
     <p v-if="active">
       正在处理更新，请稍候。
     </p>
@@ -447,9 +430,9 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
       <p v-if="stages[task.stage]">
         {{ stages[task.stage] }}
       </p>
-      <NAlert v-if="task.error" type="warning">
+      <p v-if="task.error" class="status-note is-warning">
         {{ task.error }}
-      </NAlert>
+      </p>
     </article>
     <p>显示最近 16 次升级操作。</p>
   </section>

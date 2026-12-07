@@ -9,6 +9,7 @@ import {
 import ValueListInput from "./ValueListInput.vue";
 import DNSTargetInput from "./DNSTargetInput.vue";
 import { cleanList, dnsLocationLabel } from "../utils/form";
+import { useFeedback } from "../composables/feedback";
 const props = withDefaults(
   defineProps<{
     modelValue: MigrationHostDNSInput;
@@ -30,8 +31,8 @@ type DNSRow = {
   override: boolean;
   config: Config;
 };
-const rows = ref<DNSRow[]>([]),
-  error = ref("");
+const rows = ref<DNSRow[]>([]);
+const { notifyWarning, notifyError } = useFeedback();
 const options = computed(() => [
   { label: "保留目标主机 DNS", value: "preserve" },
   {
@@ -62,7 +63,6 @@ watch(
       override: !!item.config,
       config: item.config ? structuredClone(toRaw(item.config)) : emptyConfig(),
     }));
-    error.value = "";
     emit("update:valid", true);
   },
   { immediate: true },
@@ -78,7 +78,6 @@ function setMode(mode: MigrationHostDNSInput["mode"]) {
         }))
       : [];
   canonical = "{}";
-  error.value = "";
   emit("update:modelValue", { mode, mappings: {} });
   if (mode === "map") update();
   else emit("update:valid", true);
@@ -125,18 +124,16 @@ function update() {
       mappings[source] = { target, ...(config ? { config } : {}) };
     }
     canonical = JSON.stringify(mappings);
-    error.value = "";
     emit("update:modelValue", { ...props.modelValue, mappings });
     emit("update:valid", true);
   } catch (cause) {
-    error.value = (cause as Error).message;
+    notifyError((cause as Error).message, { key: "migration-dns-validation", dedupeMs: 2500 });
     emit("update:valid", false);
   }
 }
 const api = useNodeAPI();
 const network = ref<HostDNSOverview | null>(null),
-  loading = ref(false),
-  loadError = ref("");
+  loading = ref(false);
 const controller = new AbortController();
 const targetOptions = computed(() => {
   const observed = network.value?.observed;
@@ -162,12 +159,11 @@ const targetOptions = computed(() => {
 async function loadNetwork() {
   if (loading.value) return;
   loading.value = true;
-  loadError.value = "";
   try {
     network.value = await api.hostDNS(controller.signal);
   } catch {
     if (!controller.signal.aborted)
-      loadError.value = "无法读取网络设置，请刷新重试。";
+      notifyWarning("无法读取网络设置，请刷新重试。", { key: "migration-host-dns-load" });
   } finally {
     loading.value = false;
   }
@@ -211,10 +207,7 @@ onUnmounted(() => controller.abort());
           刷新网卡
         </NButton>
       </div>
-      <NAlert v-if="loadError" type="warning">
-        {{ loadError }}
-      </NAlert>
-      <NAlert v-else-if="!loading && !targetOptions.length" type="warning">
+      <NAlert v-if="!loading && !targetOptions.length" type="warning">
         当前没有可修改的网络，请先在网络设置中检查 DNS 配置。
       </NAlert>
       <div v-for="row in rows" :key="row.source" class="dns-mapping">
@@ -304,9 +297,6 @@ onUnmounted(() => controller.abort());
           </template>
         </template>
       </div>
-      <NAlert v-if="error" type="error">
-        {{ error }}
-      </NAlert>
       <NAlert type="warning">
         请为每个来源选择目标网络。需要调整 DNS
         地址时，打开自定义配置。迁移后仍需到网络设置中应用并确认。

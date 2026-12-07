@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from "vue";
+import { computed, h, onMounted, onUnmounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { NAlert, NButton, NTag, NSelect, useDialog } from "naive-ui";
+import { NButton, NSelect, NTag, useDialog } from "naive-ui";
 import { useSession } from "../stores/session";
 import { useAction } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useNodes } from "../stores/node";
 import { liveDisconnected } from "../api/live";
 import { currentOperation, operationVisible } from "../stores/operation";
@@ -12,6 +13,7 @@ const route = useRoute(),
   router = useRouter(),
   session = useSession();
 const { run, busy } = useAction();
+const { notification, notifyWarning, notifySuccess } = useFeedback();
 const nodes = useNodes(),
   dialog = useDialog();
 const canManageNodes = computed(() =>
@@ -21,6 +23,15 @@ const canManageNodes = computed(() =>
 );
 const currentNode = computed(() =>
   route.meta.localOnly || !nodes.selected ? "本机" : nodes.selected.name,
+);
+const isRemoteNode = computed(
+  () => !route.meta.localOnly && !!nodes.selected,
+);
+const showNodeSelect = computed(
+  () => canManageNodes.value && (nodes.connections.length > 0 || !!nodes.selected),
+);
+const hasNodeError = computed(
+  () => !!nodes.error && !route.meta.localOnly,
 );
 const nodeOptions = computed(() => [
   { label: "本机", value: "" },
@@ -77,6 +88,53 @@ function selectNode(id: string) {
     },
   });
 }
+
+let lastNodeError = "";
+watch(
+  () => (route.meta.localOnly ? "" : nodes.error),
+  (value) => {
+    if (!value) {
+      lastNodeError = "";
+      return;
+    }
+    if (value === lastNodeError) return;
+    lastNodeError = value;
+    const target = nodes.selected?.connection;
+    notification.error({
+      title: "服务器连接异常",
+      content: value,
+      duration: 6500,
+      action: target
+        ? () =>
+            h(
+              NButton,
+              {
+                size: "small",
+                secondary: true,
+                onClick: () => selectNode(target),
+              },
+              { default: () => "重新检查连接" },
+            )
+        : undefined,
+    });
+  },
+  { immediate: true },
+);
+
+let wasDisconnected = false;
+watch(liveDisconnected, (disconnected) => {
+  if (disconnected) {
+    wasDisconnected = true;
+    notifyWarning("实时更新已断开，正在尝试自动重连…", {
+      key: "live-ws-status",
+      dedupeMs: 6000,
+    });
+  } else if (wasDisconnected) {
+    wasDisconnected = false;
+    notifySuccess("实时更新连接已恢复", { key: "live-ws-recovered" });
+  }
+});
+
 onMounted(() => {
   window.addEventListener("node-connections-changed", loadNodes);
   void loadNodes();
@@ -109,43 +167,64 @@ onUnmounted(() => {
         </div>
       </nav>
       <div class="sidebar-bottom">
-        {{ currentNode }}
+        <span
+          class="status-dot"
+          :class="{
+            'is-error': hasNodeError,
+            'is-warning': !hasNodeError && liveDisconnected,
+          }"
+          aria-hidden="true"
+        />
+        <span class="sidebar-node-name" :title="currentNode">{{ currentNode }}</span>
+        <span class="local-badge">{{ isRemoteNode ? "远程" : "本机" }}</span>
       </div>
     </aside>
     <div class="main-column">
       <header class="topbar">
         <span class="breadcrumb">控制台 <span>/</span> {{ title }}</span>
         <div class="topbar-right">
+          <button
+            v-if="hasNodeError"
+            type="button"
+            class="connection-pill is-error"
+            :disabled="busy || nodes.switching"
+            :title="nodes.error"
+            @click="nodes.selected ? selectNode(nodes.selected.connection) : loadNodes()"
+          >
+            <span class="status-dot is-error" aria-hidden="true" />
+            连接异常 · 点击重检
+          </button>
+          <span
+            v-else-if="liveDisconnected"
+            class="connection-pill is-warning"
+          >
+            <span class="status-dot is-warning" aria-hidden="true" />
+            实时连接重连中
+          </span>
           <NButton
             v-if="currentOperation"
             size="small"
+            secondary
             @click="operationVisible = true"
           >
             操作进度
           </NButton>
-          <template
-            v-if="
-              canManageNodes && (nodes.connections.length || nodes.selected)
-            "
-          >
-            <n-select
-              aria-label="当前服务器"
-              class="node-select"
-              :value="
-                route.meta.localOnly ? '' : (nodes.selected?.connection ?? '')
-              "
-              :options="nodeOptions"
-              :disabled="!!route.meta.localOnly || nodes.switching || busy"
-              @update:value="selectNode"
-            />
-          </template>
-          <n-tag size="small" :bordered="false">
-            {{
-              route.meta.localOnly ? "本机" : currentNode
-            }}
-          </n-tag><span class="username">{{ session.me?.username }}</span><n-button text @click="logout">
+          <NSelect
+            v-if="showNodeSelect"
+            aria-label="当前服务器"
+            class="node-select"
+            :value="route.meta.localOnly ? '' : (nodes.selected?.connection ?? '')"
+            :options="nodeOptions"
+            :disabled="!!route.meta.localOnly || nodes.switching || busy"
+            @update:value="selectNode"
+          />
+          <NTag v-else size="small" :bordered="false">
+            {{ currentNode }}
+          </NTag>
+          <span class="username">{{ session.me?.username }}</span>
+          <NButton text @click="logout">
             退出
-          </n-button>
+          </NButton>
         </div>
       </header>
       <main class="content">
@@ -155,35 +234,12 @@ onUnmounted(() => {
           </div>
           <div id="page-heading-actions" />
         </div>
-        <n-alert
-          v-if="nodes.error && !route.meta.localOnly"
-          type="error"
-          style="margin-bottom: 16px"
-        >
-          {{ nodes.error }}
-          <n-button
-            v-if="nodes.selected"
-            size="small"
-            :disabled="busy || nodes.switching"
-            @click="selectNode(nodes.selected.connection)"
-          >
-            重新检查连接
-          </n-button>
-        </n-alert>
-        <NAlert v-if="liveDisconnected" type="warning" class="live-warning">
-          实时更新已断开，正在重连。
-        </NAlert>
         <slot />
       </main>
       <footer class="footer">
-        NginxPanel
+        <span>NginxPanel</span>
+        <span>{{ currentNode }}</span>
       </footer>
     </div>
   </div>
 </template>
-
-<style scoped>
-.live-warning {
-  margin-bottom: 20px;
-}
-</style>

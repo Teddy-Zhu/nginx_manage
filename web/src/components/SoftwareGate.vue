@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NAlert, NButton, NSpin } from "naive-ui";
+import { NButton, NSpin } from "naive-ui";
 import { apiError, useNodeAPI } from "../api/client";
 import SoftwareRequired from "./SoftwareRequired.vue";
 import {
@@ -9,10 +9,12 @@ import {
 } from "../utils/software";
 import { useSession } from "../stores/session";
 import { useLiveRefresh } from "../composables/live";
+import { useFeedback } from "../composables/feedback";
 
 const props = defineProps<{ software?: "nginx" | "fail2ban" }>();
 const api = useNodeAPI();
 const session = useSession();
+const { notifyError } = useFeedback();
 // Only users who can open the software store see the Nginx installation prompt.
 const canInspect = computed(
   () =>
@@ -36,7 +38,11 @@ async function load() {
       state.value = fail2banState(status);
     }
   } catch (cause) {
-    error.value = apiError(cause).message;
+    const normalized = apiError(cause);
+    error.value = normalized.message;
+    if (normalized.code !== "CANCELLED") {
+      notifyError(normalized, { key: `software-gate:${props.software}` });
+    }
   } finally {
     reading.value = false;
     loading.value = false;
@@ -63,11 +69,13 @@ useLiveRefresh(
       正在读取软件状态…
     </p>
   </section>
-  <section v-else-if="error" class="surface">
-    <NAlert type="error" title="暂时无法读取软件状态">
-      请稍后重试，或检查服务器上的面板服务是否正常运行。
-    </NAlert>
-    <NButton style="margin-top: 16px" @click="reload">
+  <section v-else-if="error" class="surface software-required">
+    <span class="software-icon" aria-hidden="true">!</span>
+    <h2>暂时无法读取软件状态</h2>
+    <p class="muted">
+      {{ error || "请稍后重试，或检查服务器上的面板服务是否正常运行。" }}
+    </p>
+    <NButton type="primary" :loading="reading" @click="reload">
       重新读取
     </NButton>
   </section>

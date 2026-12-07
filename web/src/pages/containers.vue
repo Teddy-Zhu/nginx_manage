@@ -24,7 +24,6 @@ import {
   type DataTableColumns,
 } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type ComponentTask,
   type DockerContainer,
@@ -35,6 +34,7 @@ import {
 } from "../api/client";
 import { useSession } from "../stores/session";
 import { useAction } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useLiveRefresh } from "../composables/live";
 import { inspectTask } from "../stores/operation";
 import { isTaskActive, taskStates } from "../utils/tasks";
@@ -43,19 +43,20 @@ import SettingsSection from "../components/SettingsSection.vue";
 const api = useNodeAPI(),
   session = useSession(),
   dialog = useDialog(),
-  { run, busy, message } = useAction();
+  { run, busy, message } = useAction(),
+  { notifyError } = useFeedback();
 const view = ref<DockerOverview | null>(null),
   tasks = ref<ComponentTask[]>([]),
-  error = ref(""),
+  hasError = ref(false),
   loading = ref(true),
   search = ref(""),
   filter = ref("all");
 const detailID = ref(""),
   detail = ref<DockerDetail | null>(null),
-  detailError = ref("");
+  hasDetailError = ref(false);
 const logID = ref(""),
   logs = ref<DockerLogs | null>(null),
-  logError = ref(""),
+  hasLogError = ref(false),
   tail = ref(200),
   paused = ref(false);
 const canRead = computed(
@@ -162,9 +163,12 @@ async function load() {
     if (closed) return;
     view.value = next;
     tasks.value = records;
-    error.value = "";
+    hasError.value = false;
   } catch (cause) {
-    if (!closed) error.value = apiError(cause).message;
+    if (!closed) {
+      hasError.value = true;
+      notifyError(cause, { key: "containers-load" });
+    }
   } finally {
     if (!closed) loading.value = false;
   }
@@ -175,7 +179,7 @@ async function control(c: DockerContainer, action: DockerControl["action"]) {
     !canWrite.value ||
     busy.value ||
     active.value ||
-    error.value ||
+    hasError.value ||
     c.protected
   )
     return;
@@ -338,7 +342,7 @@ const columns: DataTableColumns<DockerContainer> = [
               size: "small",
               text: true,
               type: action === "stop" ? "error" : "default",
-              disabled: !canWrite.value || busy.value || !!active.value || !!error.value,
+              disabled: !canWrite.value || busy.value || !!active.value || hasError.value,
               "aria-label": label + " " + c.name,
               onClick: () => selectControl(c, action),
             },
@@ -351,7 +355,7 @@ const columns: DataTableColumns<DockerContainer> = [
 ];
 watch(detailID, (id, _, cleanup) => {
   detail.value = null;
-  detailError.value = "";
+  hasDetailError.value = false;
   if (!id) return;
   cleanup(
     api.watchDockerContainer(
@@ -359,11 +363,14 @@ watch(detailID, (id, _, cleanup) => {
       (value) => {
         if (detailID.value === id) {
           detail.value = value;
-          detailError.value = "";
+          hasDetailError.value = false;
         }
       },
       (cause) => {
-        if (detailID.value === id) detailError.value = cause.message;
+        if (detailID.value === id) {
+          hasDetailError.value = true;
+          notifyError(cause, { key: `container-detail:${id}` });
+        }
       },
     ),
   );
@@ -371,13 +378,13 @@ watch(detailID, (id, _, cleanup) => {
 watch([logID, tail, paused], ([id, count, freeze], _, cleanup) => {
   if (!id) {
     logs.value = null;
-    logError.value = "";
+    hasLogError.value = false;
     paused.value = false;
     return;
   }
   if (freeze) return;
   logs.value = null;
-  logError.value = "";
+  hasLogError.value = false;
   cleanup(
     api.watchDockerLogs(
       id,
@@ -385,12 +392,14 @@ watch([logID, tail, paused], ([id, count, freeze], _, cleanup) => {
       (value) => {
         if (logID.value === id && tail.value === count) {
           logs.value = value;
-          logError.value = "";
+          hasLogError.value = false;
         }
       },
       (cause) => {
-        if (logID.value === id && tail.value === count)
-          logError.value = cause.message;
+        if (logID.value === id && tail.value === count) {
+          hasLogError.value = true;
+          notifyError(cause, { key: `container-logs:${id}` });
+        }
       },
     ),
   );
@@ -407,9 +416,6 @@ onUnmounted(() => {
       需要容器查看权限。
     </NAlert>
     <template v-else>
-      <NAlert v-if="error" type="error" :bordered="false">
-        {{ error }}
-      </NAlert>
       <NAlert v-if="view && !view.available" type="warning" :bordered="false">
         {{ view.reason }}
       </NAlert>
@@ -475,7 +481,7 @@ onUnmounted(() => {
         <div
           v-for="task in containerTasks.slice(0, 5)"
           :key="task.id"
-          class="toolbar"
+          class="container-task-row"
         >
           <span><NTag
                   size="small"
@@ -512,10 +518,7 @@ onUnmounted(() => {
       }
     "
   >
-    <NAlert v-if="detailError" type="error" :bordered="false">
-      {{ detailError }}
-    </NAlert>
-    <NSpin v-else :show="!detail">
+    <NSpin :show="!detail && !hasDetailError">
       <div v-if="detail" class="settings-stack">
         <NAlert v-if="detail.protected" type="info" :bordered="false">
           这是当前面板使用的系统容器，启停操作由系统管理。
@@ -610,7 +613,7 @@ onUnmounted(() => {
     "
   >
     <div class="page-stack">
-      <div class="toolbar">
+      <div class="actions">
         <NSelect
           v-model:value="tail"
           class="container-log-count"
@@ -621,20 +624,21 @@ onUnmounted(() => {
               value,
             }))
           "
-        /><NButton :disabled="!logs && !logError" @click="paused = !paused">
+        />
+        <NButton :disabled="!logs && !hasLogError" @click="paused = !paused">
           {{ paused ? "继续更新" : "暂停更新" }}
-        </NButton><NButton :disabled="!logs?.text" @click="copyLogs">
+        </NButton>
+        <NButton :disabled="!logs?.text" @click="copyLogs">
           复制日志
         </NButton>
       </div>
-      <NAlert v-if="logError" type="error" :bordered="false">
-        {{ logError }}
-      </NAlert><NAlert v-if="logs?.truncated" type="warning" :bordered="false">
+      <NAlert v-if="logs?.truncated" type="warning" :bordered="false">
         日志较长，内容已截断。减少显示行数可查看最近的日志。
-      </NAlert><NSpin :show="!logs && !logError && !paused">
+      </NAlert>
+      <NSpin :show="!logs && !hasLogError && !paused">
         <pre class="container-log">{{
           logs?.text ||
-          (logError ? "无法读取日志" : logs ? "暂无日志" : "正在读取日志…")
+          (hasLogError ? "无法读取日志" : logs ? "暂无日志" : "正在读取日志…")
         }}</pre>
       </NSpin>
     </div>
@@ -754,6 +758,15 @@ onUnmounted(() => {
   font:
     13px/1.65 ui-monospace,
     monospace;
+}
+.container-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
 }
 .container-log-count {
   width: 180px;

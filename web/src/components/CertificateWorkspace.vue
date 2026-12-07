@@ -56,12 +56,12 @@ function destination(path: string) {
   font-weight: 500;
 }
 .certificate-nav a:hover {
-  color: #087f68;
+  color: var(--brand-primary);
   background: var(--surface-soft);
 }
 .certificate-nav a.active {
-  color: #087f68;
-  border-color: #087f68;
+  color: var(--brand-primary);
+  border-color: var(--brand-primary);
 }
 .certificate-workspace .cert-section {
   display: grid;

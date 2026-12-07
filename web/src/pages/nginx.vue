@@ -50,6 +50,7 @@ import {
   type NginxFeatures,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import ConfigurationChanges from "../components/ConfigurationChanges.vue";
 import NginxExternal from "../components/NginxExternal.vue";
 import NginxModules from "../components/NginxModules.vue";
@@ -57,14 +58,13 @@ import UpstreamMembers from "../components/UpstreamMembers.vue";
 const api = useNodeAPI();
 
 const { run, busy, message } = useAction(),
+  { notifyError, notifyWarning } = useFeedback(),
   keyFor = useIdempotency();
 const runtime = ref<NginxRuntime | null>(null);
-const runtimeError = ref("");
 const certificateItems = ref<Certificate[]>([]),
   certificateDetail = ref<Certificate | null>(null),
   certificateChoice = ref(""),
-  certificateLoading = ref(false),
-  certificateError = ref("");
+  certificateLoading = ref(false);
 const nginxFeatures = ref<NginxFeatures | null>(null),
   featureError = ref("");
 let certificateRequest = 0;
@@ -102,7 +102,6 @@ const metadata = ref<ResourceMetadata>({
 });
 const editorMode = ref<"create" | "edit" | "copy">("edit");
 const editorTab = ref("basic");
-const editorError = ref("");
 const resource = ref<Resource | null>(null),
   fieldInputs = ref<Record<string, string>>({});
 const enablingGroup = ref(false);
@@ -323,7 +322,6 @@ const boundCertificateVersion = computed(() =>
 async function loadCertificateDetail(id: string, chooseLatest: boolean) {
   const current = ++certificateRequest;
   certificateLoading.value = true;
-  certificateError.value = "";
   try {
     const detail = await api.certificate(id);
     if (certificateChoice.value !== id || current !== certificateRequest)
@@ -337,8 +335,7 @@ async function loadCertificateDetail(id: string, chooseLatest: boolean) {
     }
   } catch (error) {
     if (certificateChoice.value === id && current === certificateRequest)
-      certificateError.value =
-        error instanceof Error ? error.message : "无法读取证书版本";
+      notifyError(error, { key: "nginx-cert-detail" });
   } finally {
     if (certificateChoice.value === id && current === certificateRequest)
       certificateLoading.value = false;
@@ -354,7 +351,6 @@ function chooseCertificate(id: unknown) {
   certificateRequest++;
   certificateChoice.value = id;
   certificateDetail.value = null;
-  certificateError.value = "";
   if (!id) {
     certificateLoading.value = false;
     fieldInputs.value.certificate = "";
@@ -621,7 +617,6 @@ function setTree(value: Tree) {
   certificateChoice.value = "";
   certificateDetail.value = null;
   certificateLoading.value = false;
-  certificateError.value = "";
 }
 async function load(refresh = false) {
   if (dirty.value && !window.confirm("有未保存修改，确认重新加载？")) return;
@@ -637,12 +632,13 @@ async function loadTLSChoices() {
       .certificates()
       .then((items) => {
         certificateItems.value = items;
-        certificateError.value = "";
       })
       .catch((error: unknown) => {
         certificateItems.value = [];
-        certificateError.value =
-          error instanceof Error ? error.message : "无法读取证书列表";
+        notifyWarning(
+          error instanceof Error ? error.message : "无法读取证书列表",
+          { key: "nginx-certificates-list" },
+        );
       }),
     api
       .nginxFeatures()
@@ -660,11 +656,9 @@ async function loadTLSChoices() {
 async function loadRuntime() {
   try {
     runtime.value = await api.nginxRuntime();
-    runtimeError.value = "";
   } catch (error) {
     runtime.value = null;
-    runtimeError.value =
-      error instanceof Error ? error.message : "无法查询运行状态";
+    notifyError(error, { key: "nginx-runtime" });
   }
 }
 async function applySaved() {
@@ -725,7 +719,6 @@ function selectResource(
     return;
   resourceVisible.value = true;
   editorMode.value = mode;
-  editorError.value = "";
   editorTab.value = "basic";
   resource.value = value;
   enablingGroup.value = false;
@@ -747,7 +740,6 @@ function selectResource(
   certificateChoice.value =
     (value.fields.certificate?.values[0] ?? "").split("/")[1] ?? "";
   certificateDetail.value = null;
-  certificateError.value = "";
   certificateLoading.value = false;
   if (certificateChoice.value)
     void loadCertificateDetail(certificateChoice.value, false);
@@ -794,7 +786,6 @@ function inputValues(name: string): string[] {
 }
 async function saveFields() {
   if (!resource.value || !tree.value || differsFromDesired.value) return;
-  editorError.value = "";
   const changes: Record<string, string[]> = {};
   for (const [name, field] of Object.entries(resource.value.fields)) {
     if (
@@ -822,21 +813,23 @@ async function saveFields() {
       metadata: savedMetadata,
       changes: { ...changes },
     };
-    if (!input.listen.length) editorError.value = "请至少添加一个访问端口。";
+    let validationError = "";
+    if (!input.listen.length) validationError = "请至少添加一个访问端口。";
     else if (input.kind === "http" && !input.domains.length)
-      editorError.value = "请填写网站域名。";
+      validationError = "请填写网站域名。";
     else if (enablingGroup.value && !input.upstream_servers.length)
-      editorError.value = "请至少添加一台目标服务器。";
+      validationError = "请至少添加一台目标服务器。";
     else if (
       !(input.kind === "stream" && enablingGroup.value) &&
       !input.upstream
     )
-      editorError.value =
+      validationError =
         input.kind === "http"
           ? "请填写目标网站地址。"
           : "请填写目标服务器地址与端口。";
-    if (editorError.value) {
+    if (validationError) {
       editorTab.value = "basic";
+      notifyWarning(validationError, { key: "nginx-resource-validation" });
       return;
     }
     for (const name of ["listeners", "domains", "upstream", "upstream_servers"])
@@ -1018,14 +1011,9 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
       </Teleport>
       <span class="section-note">修改后需应用配置</span>
     </div>
-    <n-alert
-      v-if="runtimeError || runtime?.reason"
-      type="warning"
-      :bordered="false"
-      class="site-alert"
-    >
-      {{ runtimeError || runtime?.reason }}
-    </n-alert>
+    <p v-if="runtime?.reason" class="status-note is-warning">
+      {{ runtime.reason }}
+    </p>
 
     <n-alert
       v-if="differsFromDesired"
@@ -1067,14 +1055,6 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
       @cancel="closeResource"
     >
       <div v-if="resource" class="proxy-editor">
-        <NAlert
-          v-if="editorError"
-          type="warning"
-          :bordered="false"
-          class="proxy-form-error"
-        >
-          {{ editorError }}
-        </NAlert>
         <NTabs v-model:value="editorTab" type="line">
           <NTabPane
             v-for="tab in editorTabs"
@@ -1173,17 +1153,9 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
                     v-if="!tlsAvailable"
                     type="warning"
                     :bordered="false"
-                    style="margin-bottom: 16px"
+                    class="notice"
                   >
                     {{ tlsReason }}
-                  </n-alert>
-                  <n-alert
-                    v-if="certificateError"
-                    type="warning"
-                    :bordered="false"
-                    style="margin-bottom: 16px"
-                  >
-                    {{ certificateError }}
                   </n-alert>
                   <n-form-item
                     label="证书"
@@ -1460,9 +1432,9 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
       v-model:show="sourceVisible"
       preset="card"
       title="Nginx 高级配置"
-      style="width: 1400px; max-width: 96vw"
+      :style="{ width: '1400px', maxWidth: 'calc(100vw - 32px)' }"
     >
-      <NAlert type="warning" :bordered="false" style="margin-bottom: 16px">
+      <NAlert type="warning" :bordered="false" class="notice">
         源文件修改会影响代理服务，请在保存前校验配置。
       </NAlert>
       <div class="editor-layout surface">

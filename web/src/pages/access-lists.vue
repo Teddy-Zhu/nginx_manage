@@ -36,11 +36,13 @@ import {
   type GeoIPState,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import GeoIPSourcePanel from "../components/GeoIPSourcePanel.vue";
 import { countryOptions } from "../utils/countries";
 const api = useNodeAPI();
 
 const { run, busy } = useAction(),
+  { notifyWarning } = useFeedback(),
   keyFor = useIdempotency();
 const tree = ref<Tree | null>(null),
   selected = ref<AccessList | null>(null),
@@ -57,7 +59,6 @@ const ruleSummary = computed(() =>
     : "阻止名单中的 IP 或国家访问，其余访问不受此名单限制。",
 );
 const geoIP = ref<GeoIPState | null>(null);
-const geoError = ref("");
 const sourceOpen = ref(false);
 const usedCountries = computed(() => [
   ...new Set([
@@ -159,10 +160,11 @@ async function load() {
     editing.value = false;
     try {
       geoIP.value = await api.firewallGeoIP();
-      geoError.value = "";
     } catch (error) {
-      geoError.value =
-        error instanceof Error ? error.message : "国家 IP 数据加载失败";
+      notifyWarning(
+        error instanceof Error ? error.message : "国家 IP 数据加载失败",
+        { key: "access-lists-geoip" },
+      );
     }
   });
 }
@@ -241,6 +243,7 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
         :columns="columns"
         :data="tree?.access_lists ?? []"
         :bordered="false"
+        :scroll-x="860"
       />
     </section>
   </div>
@@ -248,16 +251,8 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
     v-model:show="sourceOpen"
     preset="card"
     title="数据源与更新"
-    style="width: 880px; max-width: calc(100vw - 32px)"
+    :style="{ width: '880px', maxWidth: 'calc(100vw - 32px)' }"
   >
-    <n-alert
-      v-if="geoError"
-      type="warning"
-      :bordered="false"
-      class="access-notice"
-    >
-      {{ geoError }}
-    </n-alert>
     <GeoIPSourcePanel
       :state="geoIP"
       :writable="!busy"
@@ -384,11 +379,11 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
               使用国家 IP 数据识别访问来源。
             </p>
             <n-alert
-              v-if="countries.length && (!geoIP?.ready || geoError)"
+              v-if="countries.length && !geoIP?.ready"
               type="warning"
               :bordered="false"
             >
-              {{ geoError || "国家 IP 数据尚未就绪，请更新后保存。" }}
+              国家 IP 数据尚未就绪，请更新后保存。
               <n-button
                 text
                 type="primary"

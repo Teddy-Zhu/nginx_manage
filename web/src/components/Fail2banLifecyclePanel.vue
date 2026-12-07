@@ -14,6 +14,7 @@ import {
 } from "../api/client";
 import { useSession } from "../stores/session";
 import { useLiveRefresh } from "../composables/live";
+import { useFeedback } from "../composables/feedback";
 import { randomUUID } from "../utils/crypto";
 import TaskLogButton from "./TaskLogButton.vue";
 
@@ -28,12 +29,12 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [] }>();
 const api = useNodeAPI(),
   session = useSession(),
+  { notifyError } = useFeedback(),
   controller = new AbortController();
 const tasks = ref<Fail2banLifecycleTaskStatus[]>([]),
   busy = ref(false),
   reading = ref(false),
-  loaded = ref(false),
-  error = ref("");
+  loaded = ref(false);
 const pending = ref<{ input: Fail2banLifecycleInput; key: string } | null>(
   null,
 );
@@ -150,7 +151,7 @@ async function refresh() {
     for (const task of result) accepted.value.delete(task.id);
   } catch (failure) {
     if (!controller.signal.aborted) {
-      error.value = apiError(failure).message;
+      notifyError(failure, { key: "f2b-lifecycle-refresh" });
       loaded.value = false;
     }
   } finally {
@@ -167,7 +168,6 @@ async function change(action?: Fail2banLifecyclePreviewInput["action"]) {
   )
     return;
   busy.value = true;
-  error.value = "";
   try {
     if (!pending.value) {
       if (!props.moduleEnabled && ["start", "enable"].includes(action!))
@@ -195,9 +195,10 @@ async function change(action?: Fail2banLifecyclePreviewInput["action"]) {
     await refresh();
   } catch (failure) {
     if (!controller.signal.aborted) {
-      error.value = apiError(failure).message;
-      const status = apiError(failure).status;
-      if (status >= 400 && status < 500 && status !== 408) pending.value = null;
+      const normalized = apiError(failure);
+      notifyError(normalized);
+      if (normalized.status >= 400 && normalized.status < 500 && normalized.status !== 408)
+        pending.value = null;
     }
   } finally {
     if (!controller.signal.aborted) busy.value = false;
@@ -216,9 +217,6 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
         {{ status }}
       </NTag>
     </div>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
     <NAlert v-if="pending" type="warning">
       暂未确认操作结果，请继续查询。<NButton
         size="small"

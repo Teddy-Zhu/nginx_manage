@@ -1,11 +1,10 @@
 import { randomUUID } from "../utils/crypto";
 import { ref } from "vue";
-import { useMessage } from "naive-ui";
-import { ApiError } from "../api/client";
+import { useFeedback } from "./feedback";
 
 export function useAction() {
   const busy = ref(false);
-  const message = useMessage();
+  const { message, notifyError, notifySuccess } = useFeedback();
   async function run<T>(
     action: () => Promise<T>,
     success?: string,
@@ -14,11 +13,10 @@ export function useAction() {
     busy.value = true;
     try {
       const result = await action();
-      if (success) message.success(success);
+      if (success) notifySuccess(success);
       return result;
     } catch (error) {
-      if (!(error instanceof ApiError && error.code === "CANCELLED"))
-        message.error(error instanceof Error ? error.message : "操作失败");
+      notifyError(error);
     } finally {
       busy.value = false;
     }

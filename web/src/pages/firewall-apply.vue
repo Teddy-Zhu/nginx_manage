@@ -18,13 +18,11 @@ import {
   NButton,
   NDataTable,
   NSelect,
-  NSpace,
   NTag,
   useDialog,
   type DataTableColumns,
 } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type FirewallPlan,
   type FirewallPlanInput,
@@ -32,6 +30,7 @@ import {
   type FirewallPolicyView,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useRoute } from "vue-router";
 import { useSession } from "../stores/session";
 
@@ -51,11 +50,11 @@ const api = useNodeAPI(),
   session = useSession(),
   dialog = useDialog(),
   { run, busy, message } = useAction(),
+  { notifyError } = useFeedback(),
   keyFor = useIdempotency();
 const view = ref<FirewallRuntime | null>(null),
   stored = ref<FirewallPolicyView | null>(null),
   plan = ref<FirewallPlan | null>(null),
-  error = ref(""),
   uncertain = ref(false),
   remaining = ref(0);
 const showPlan = ref(false);
@@ -175,7 +174,6 @@ async function readRuntime() {
     const result = await api.firewallRuntime(controller.signal);
     if (closed) return;
     view.value = result;
-    error.value = "";
     updateDeadline();
     if (result.operation && result.operation.plan_id === plan.value?.id && uncertain.value) {
       uncertain.value = false;
@@ -206,7 +204,7 @@ async function readRuntime() {
       plan.value = { ...plan.value, preparation: pending };
     }
   } catch (cause) {
-    if (!closed) error.value = apiError(cause).message;
+    if (!closed) notifyError(cause, { key: "firewall-apply-runtime" });
   } finally {
     reading.value = false;
   }
@@ -391,11 +389,13 @@ onUnmounted(() => {
 useLiveRefresh(api, ["firewall"], readRuntime, () => reading.value);
 </script>
 <template>
-  <div class="page-toolbar">
-    <n-space>
+  <Teleport defer to="#page-heading-actions">
+    <div class="actions">
       <n-button :disabled="busy || !canManage" @click="load">
         刷新状态
-      </n-button><n-button
+      </n-button>
+      <n-button
+        type="primary"
         :disabled="
           busy ||
             !canManage ||
@@ -411,257 +411,251 @@ useLiveRefresh(api, ["firewall"], readRuntime, () => reading.value);
       >
         生成{{ action === "remove" ? "移除" : "应用" }}计划
       </n-button>
-    </n-space>
-  </div>
-  <n-select
-    :value="action"
-    :options="actions"
-    :disabled="busy || active || uncertain || preparing"
-    aria-label="防火墙动作"
-    @update:value="setAction"
-  />
-  <n-alert v-if="!canManage" type="warning" :bordered="false">
-    需要读取和安全写入权限。
-  </n-alert>
-  <n-alert v-if="error" type="error" :bordered="false" class="notice">
-    {{
-      error
-    }}
-  </n-alert>
-  <n-alert v-if="view?.reason" type="warning" :bordered="false" class="notice">
-    暂时无法应用规则。<RouterLink to="/management-listener">
-      检查安全访问设置
-    </RouterLink>
-  </n-alert>
-  <n-alert type="info" :bordered="false" class="notice">
-    修改后需在 120 秒内确认连接正常，超时自动恢复。请通过<RouterLink
-      to="/management-listener"
-    >
-      安全管理入口
-    </RouterLink>访问面板后应用规则。云服务器还需放行对应的安全组端口。
-  </n-alert>
-  <section v-if="view" class="surface">
-    <h3>当前规则状态</h3>
-    <p v-if="stored?.version">
-      <template v-if="view.confirmed_action === 'apply'">
-        {{
-          view.confirmed_version === stored.version ? "已生效" : "有修改待应用"
-        }}
-      </template>
-      <template v-else-if="view.confirmed_action === 'remove'">
-        规则已移除
-      </template>
-      <template v-else>
-        尚未应用
-      </template>
-    </p>
-    <p v-else class="muted">
-      尚未添加规则。<RouterLink to="/firewall-rules">
-        添加规则
-      </RouterLink>
-    </p>
-    <n-data-table
-      v-if="view.protections.length"
-      :columns="protections"
-      :data="view.protections"
-      :pagination="{ pageSize: 10 }"
-      :scroll-x="650"
-    />
-    <n-alert
-      v-if="action === 'remove' && emptyInitial"
-      type="info"
-      :bordered="false"
-      class="notice"
-    >
-      当前授权范围内无已确认规则需要移除。
-    </n-alert>
-    <n-button v-if="canDisable" :disabled="busy" @click="disableManagement">
-      停用防火墙管理
-    </n-button>
-    <p v-if="managementDisabled" class="muted">
-      防火墙管理已停用。
-    </p>
-    <p v-if="view.confirmed_action === 'remove'" class="muted">
-      本面板添加的规则已移除，已保存的配置保留。其他来源的防火墙规则继续生效。
-    </p>
-  </section>
-
-  <section v-if="preparation" class="surface">
-    <div class="page-toolbar">
-      <h3>检查防火墙规则</h3>
-      <n-tag
-        :type="
-          preparation.state === 'ready'
-            ? 'success'
-            : preparation.state === 'failed'
-              ? 'error'
-              : 'info'
-        "
-      >
-        {{ preparationStates[preparation.state] }}
-      </n-tag>
     </div>
-    <p>
-      已核对 {{ preparation.completed_commands }} /
-      {{ preparation.total_commands }} 步
-    </p>
-    <p v-if="preparing" class="muted">
-      准备期间尚未应用规则。截止时间
-      {{ new Date(preparation.deadline * 1000).toLocaleString() }}
-    </p>
-    <n-alert
-      v-if="preparation.error"
-      type="warning"
-      :bordered="false"
-      class="notice"
-    >
-      {{ preparation.error }}
-    </n-alert>
-    <n-button
-      v-if="preparing"
-      :disabled="busy || preparation.state === 'cancelling'"
-      @click="cancelPreparation"
-    >
-      取消准备
-    </n-button>
-  </section>
-  <section v-if="plan && planReady" class="surface">
-    <div class="page-toolbar">
-      <h3>{{ plan.action === "remove" ? "移除" : "应用" }}计划</h3>
-      <div class="button-row">
-        <NTag type="info">
-          {{ plan.action === "remove" ? "移除本系统规则" : plan.generated_rules + " 条规则" }}
-        </NTag>
-        <NButton @click="showPlan = true">
-          查看计划
-        </NButton>
+  </Teleport>
+  <div class="page-stack">
+    <section class="surface page-stack">
+      <div class="toolbar">
+        <h3>执行动作</h3>
+        <div class="action-select">
+          <n-select
+            :value="action"
+            :options="actions"
+            :disabled="busy || active || uncertain || preparing"
+            aria-label="防火墙动作"
+            @update:value="setAction"
+          />
+        </div>
       </div>
-    </div>
-  </section>
-  <DetailDialog
-    :show="showPlan && planReady"
-    :title="plan?.action === 'remove' ? '移除规则计划' : '应用规则计划'"
-    :busy="busy"
-    width="1000px"
-    @update:show="showPlan = $event"
-  >
-    <div v-if="plan" class="page-stack">
-      <dl>
-        <dt>管理监听</dt>
-        <dd>{{ plan.listener }}</dd>
-        <dt>当前来源</dt>
-        <dd>{{ plan.control_source }}</dd>
-        <dt>SSH 配置</dt>
-        <dd>
+      <n-alert v-if="!canManage" type="warning" :bordered="false">
+        需要读取和安全写入权限。
+      </n-alert>
+      <n-alert v-if="view?.reason" type="warning" :bordered="false">
+        暂时无法应用规则。<RouterLink to="/management-listener">
+          检查安全访问设置
+        </RouterLink>
+      </n-alert>
+      <n-alert type="info" :bordered="false">
+        修改后需在 120 秒内确认连接正常，超时自动恢复。请通过<RouterLink
+          to="/management-listener"
+        >
+          安全管理入口
+        </RouterLink>访问面板后应用规则。云服务器还需放行对应的安全组端口。
+      </n-alert>
+    </section>
+    <section v-if="view" class="surface page-stack">
+      <h3>当前规则状态</h3>
+      <p v-if="stored?.version">
+        <template v-if="view.confirmed_action === 'apply'">
           {{
-            plan.ssh_profile === "openssh" ? "OpenSSH" : "本机已确认无 SSH 保护"
+            view.confirmed_version === stored.version ? "已生效" : "有修改待应用"
           }}
-        </dd>
-        <dt>SSH 监听</dt>
-        <dd>{{ plan.ssh_listeners.join(", ") || "未观察到" }}</dd>
-        <dt>计划有效期</dt>
-        <dd>{{ new Date(plan.expires_at * 1000).toLocaleString() }}</dd>
-      </dl>
-      <DockerPlanDetails
-        v-if="plan.docker && stored"
-        :plan="plan.docker"
-        :targets="dockerTargets"
-        :policy="stored.policy"
-        :disabled="busy || !canManage || active"
-        @change="bindDocker"
-        @reload="reloadDocker"
-      />
-
+        </template>
+        <template v-else-if="view.confirmed_action === 'remove'">
+          规则已移除
+        </template>
+        <template v-else>
+          尚未应用
+        </template>
+      </p>
+      <p v-else class="muted">
+        尚未添加规则。<RouterLink to="/firewall-rules">
+          添加规则
+        </RouterLink>
+      </p>
       <n-data-table
+        v-if="view.protections.length"
         :columns="protections"
-        :data="plan.protections"
+        :data="view.protections"
         :pagination="{ pageSize: 10 }"
         :scroll-x="650"
       />
-      <p class="muted">
-        请核对以上连接保护。执行后需通过新连接确认；云安全组和其他系统规则仍可能影响访问。
-      </p>
-    </div>
-    <template #actions>
-      <n-button
-        v-if="plan"
-        type="warning"
-        :disabled="
-          busy ||
-            !plan.can_apply ||
-            !canManage ||
-            active ||
-            operation?.plan_id === plan.id ||
-            (!uncertain && Date.now() / 1000 >= plan.expires_at)
-        "
-        @click="apply"
+      <n-alert
+        v-if="action === 'remove' && emptyInitial"
+        type="info"
+        :bordered="false"
+        class="notice"
       >
-        {{ uncertain ? "确认操作进度" : "确认应用" }}
+        当前授权范围内无已确认规则需要移除。
+      </n-alert>
+      <n-button v-if="canDisable" :disabled="busy" @click="disableManagement">
+        停用防火墙管理
       </n-button>
-    </template>
-  </DetailDialog>
-  <n-alert v-if="uncertain" type="warning" :bordered="false" class="notice">
-    执行结果尚未取得。请保留本页，通过原请求查询或重送；未确认的变更会自动恢复。
-  </n-alert>
-  <section v-if="operation" class="surface">
-    <div class="page-toolbar">
-      <h3>运行操作</h3>
-      <n-tag :type="operation.state === 'succeeded' ? 'success' : 'warning'">
-        {{
-          states[operation.state] ?? operation.state
-        }}
-      </n-tag>
-    </div>
-    <p>
-      {{ operation.action === "remove" ? "移除" : "应用" }} · 操作
-      {{ operation.id }}
-    </p>
-    <n-alert
-      v-if="operation.error"
-      type="warning"
-      :bordered="false"
-      class="notice"
-    >
-      {{ operation.error }}
-    </n-alert>
-    <template v-if="operation.state === 'waiting_confirmation'">
+      <p v-if="managementDisabled" class="muted">
+        防火墙管理已停用。
+      </p>
+      <p v-if="view.confirmed_action === 'remove'" class="muted">
+        本面板添加的规则已移除，已保存的配置保留。其他来源的防火墙规则继续生效。
+      </p>
+    </section>
+
+    <section v-if="preparation" class="surface page-stack">
+      <div class="page-toolbar">
+        <h3>检查防火墙规则</h3>
+        <n-tag
+          :type="
+            preparation.state === 'ready'
+              ? 'success'
+              : preparation.state === 'failed'
+                ? 'error'
+                : 'info'
+          "
+        >
+          {{ preparationStates[preparation.state] }}
+        </n-tag>
+      </div>
       <p>
+        已核对 {{ preparation.completed_commands }} /
+        {{ preparation.total_commands }} 步
+      </p>
+      <p v-if="preparing" class="muted">
+        准备期间尚未应用规则。截止时间
+        {{ new Date(preparation.deadline * 1000).toLocaleString() }}
+      </p>
+      <p v-if="preparation.error" class="status-note is-warning">
+        {{ preparation.error }}
+      </p>
+      <n-button
+        v-if="preparing"
+        :disabled="busy || preparation.state === 'cancelling'"
+        @click="cancelPreparation"
+      >
+        取消准备
+      </n-button>
+    </section>
+    <section v-if="plan && planReady" class="surface">
+      <div class="page-toolbar">
+        <h3>{{ plan.action === "remove" ? "移除" : "应用" }}计划</h3>
+        <div class="button-row">
+          <NTag type="info">
+            {{ plan.action === "remove" ? "移除本系统规则" : plan.generated_rules + " 条规则" }}
+          </NTag>
+          <NButton @click="showPlan = true">
+            查看计划
+          </NButton>
+        </div>
+      </div>
+    </section>
+    <DetailDialog
+      :show="showPlan && planReady"
+      :title="plan?.action === 'remove' ? '移除规则计划' : '应用规则计划'"
+      :busy="busy"
+      width="1000px"
+      @update:show="showPlan = $event"
+    >
+      <div v-if="plan" class="page-stack">
+        <dl>
+          <dt>管理监听</dt>
+          <dd>{{ plan.listener }}</dd>
+          <dt>当前来源</dt>
+          <dd>{{ plan.control_source }}</dd>
+          <dt>SSH 配置</dt>
+          <dd>
+            {{
+              plan.ssh_profile === "openssh" ? "OpenSSH" : "本机已确认无 SSH 保护"
+            }}
+          </dd>
+          <dt>SSH 监听</dt>
+          <dd>{{ plan.ssh_listeners.join(", ") || "未观察到" }}</dd>
+          <dt>计划有效期</dt>
+          <dd>{{ new Date(plan.expires_at * 1000).toLocaleString() }}</dd>
+        </dl>
+        <DockerPlanDetails
+          v-if="plan.docker && stored"
+          :plan="plan.docker"
+          :targets="dockerTargets"
+          :policy="stored.policy"
+          :disabled="busy || !canManage || active"
+          @change="bindDocker"
+          @reload="reloadDocker"
+        />
+
+        <n-data-table
+          :columns="protections"
+          :data="plan.protections"
+          :pagination="{ pageSize: 10 }"
+          :scroll-x="650"
+        />
+        <p class="muted">
+          请核对以上连接保护。执行后需通过新连接确认；云安全组和其他系统规则仍可能影响访问。
+        </p>
+      </div>
+      <template #actions>
+        <n-button
+          v-if="plan"
+          type="warning"
+          :disabled="
+            busy ||
+              !plan.can_apply ||
+              !canManage ||
+              active ||
+              operation?.plan_id === plan.id ||
+              (!uncertain && Date.now() / 1000 >= plan.expires_at)
+          "
+          @click="apply"
+        >
+          {{ uncertain ? "确认操作进度" : "确认应用" }}
+        </n-button>
+      </template>
+    </DetailDialog>
+    <n-alert v-if="uncertain" type="warning" :bordered="false">
+      执行结果尚未取得。请保留本页，通过原请求查询或重送；未确认的变更会自动恢复。
+    </n-alert>
+    <section v-if="operation" class="surface page-stack">
+      <div class="page-toolbar">
+        <h3>运行操作</h3>
+        <n-tag :type="operation.state === 'succeeded' ? 'success' : 'warning'">
+          {{
+            states[operation.state] ?? operation.state
+          }}
+        </n-tag>
+      </div>
+      <p>
+        {{ operation.action === "remove" ? "移除" : "应用" }} · 操作
+        {{ operation.id }}
+      </p>
+      <p v-if="operation.error" class="status-note is-warning">
+        {{ operation.error }}
+      </p>
+      <p v-if="operation.state === 'waiting_confirmation'">
         剩余
         {{ remaining }} 秒。变更已关闭原管理连接，确认请求必须使用生效后新建的
         TCP/TLS 连接。
       </p>
-      <n-button
-        type="primary"
-        :disabled="busy || !canManage || remaining <= 0"
-        @click="decide('confirm')"
+      <div v-if="operation.state === 'waiting_confirmation' || active" class="actions">
+        <n-button
+          v-if="operation.state === 'waiting_confirmation'"
+          type="primary"
+          :disabled="busy || !canManage || remaining <= 0"
+          @click="decide('confirm')"
+        >
+          确认当前管理连接
+        </n-button>
+        <n-button
+          v-if="active"
+          :disabled="busy || !canManage"
+          @click="decide('rollback')"
+        >
+          恢复最后确认策略
+        </n-button>
+      </div>
+      <n-alert
+        v-if="operation.action === 'remove' && operation.state === 'succeeded'"
+        type="info"
+        :bordered="false"
       >
-        确认当前管理连接
-      </n-button>
-    </template>
-    <n-button
-      v-if="active"
-      :disabled="busy || !canManage"
-      class="rollback"
-      @click="decide('rollback')"
-    >
-      恢复最后确认策略
-    </n-button>
-    <n-alert
-      v-if="operation.action === 'remove' && operation.state === 'succeeded'"
-      type="info"
-      :bordered="false"
-      class="notice"
-    >
-      本应用规则已确认移除。已保存的规则保留，重新应用需生成新计划。
-    </n-alert>
-    <p v-if="operation.state === 'succeeded'" class="muted">
-      确认来源：{{ operation.confirmed_source }} · 确认范围：目标管理监听
-    </p>
-  </section>
+        本应用规则已确认移除。已保存的规则保留，重新应用需生成新计划。
+      </n-alert>
+      <p v-if="operation.state === 'succeeded'" class="muted">
+        确认来源：{{ operation.confirmed_source }} · 确认范围：目标管理监听
+      </p>
+    </section>
+  </div>
 </template>
 <style scoped>
-.notice {
-  margin: 16px 0;
+.action-select {
+  width: 220px;
+  max-width: 100%;
 }
 dl {
   display: grid;
@@ -669,13 +663,10 @@ dl {
   gap: 10px;
 }
 dt {
-  color: #6d7772;
+  color: var(--text-muted);
 }
 dd {
   margin: 0;
   overflow-wrap: anywhere;
-}
-.rollback {
-  margin-left: 12px;
 }
 </style>

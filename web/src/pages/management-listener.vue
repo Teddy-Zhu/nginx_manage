@@ -33,17 +33,18 @@ import {
   type ManagementListenerView,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 
 const protocol = window.location.protocol;
 const api = useNodeAPI(),
   session = useSession(),
-  { run, busy } = useAction();
+  { run, busy } = useAction(),
+  { notifyError } = useFeedback();
 const editing = ref(false);
 const editBaseline = ref("");
 const editSnapshot = computed(() => JSON.stringify(form));
 const view = ref<ManagementListenerView | null>(null),
-  error = ref(""),
   uncertain = ref(false),
   publicURL = ref(""),
   version = ref(-1);
@@ -124,14 +125,13 @@ async function load() {
     const result = await api.managementListener();
     if (closed) return;
     view.value = result;
-    error.value = "";
     remaining.value = Math.max(
       0,
       (result.operation?.deadline ?? 0) - Math.floor(Date.now() / 1000),
     );
     if (version.value < 0) resetForm();
   } catch (cause) {
-    if (!closed) error.value = apiError(cause).message;
+    if (!closed) notifyError(cause, { key: "management-listener-load" });
   }
 }
 async function apply(enabled: boolean) {
@@ -210,9 +210,6 @@ useLiveRefresh(api, ["listener"], load);
       当前账户没有修改入口设置的权限。
     </NAlert>
     <template v-else>
-      <NAlert v-if="error" type="error">
-        {{ error }}
-      </NAlert>
       <NAlert v-if="uncertain" type="warning">
         暂未确认操作结果，请刷新查看进度。
       </NAlert>

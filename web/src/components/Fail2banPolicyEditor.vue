@@ -16,7 +16,6 @@ import {
   NSwitch,
 } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type Fail2banDesiredJail,
   type Fail2banPolicyView,
@@ -24,17 +23,17 @@ import {
   type Fail2banTemplate,
   type LogSource,
 } from "../api/client";
+import { useFeedback } from "../composables/feedback";
 
 const api = useNodeAPI(),
+  { notifyError, notifyWarning, notifySuccess } = useFeedback(),
   controller = new AbortController();
 const view = ref<Fail2banPolicyView | null>(null),
   jails = ref<Fail2banDesiredJail[]>([]);
 const templates = ref<Fail2banTemplate[]>([]),
   sources = ref<LogSource[]>([]);
 const preview = ref<Fail2banPolicyPreview | null>(null);
-const busy = ref(false),
-  error = ref(""),
-  notice = ref("");
+const busy = ref(false);
 let closed = false,
   savedEditor = "",
   pending: { digest: string; key: string } | null = null;
@@ -94,8 +93,6 @@ function accept(value: Fail2banPolicyView) {
 async function load() {
   if (busy.value) return;
   busy.value = true;
-  error.value = "";
-  notice.value = "";
   const [policy, catalog, logs] = await Promise.allSettled([
     api.fail2banPolicy(controller.signal),
     api.fail2banTemplates(controller.signal),
@@ -105,11 +102,13 @@ async function load() {
   if (policy.status === "fulfilled") {
     accept(policy.value);
     pending = null;
-  } else error.value = apiError(policy.reason).message;
+  } else notifyError(policy.reason, { key: "f2b-policy-load" });
+  const warnings: string[] = [];
   if (catalog.status === "fulfilled") templates.value = catalog.value;
-  else notice.value = "内置模板暂不可读取";
+  else warnings.push("内置模板暂不可读取");
   if (logs.status === "fulfilled") sources.value = logs.value;
-  else notice.value += `${notice.value ? "；" : ""}运行日志来源暂不可读取`;
+  else warnings.push("运行日志来源暂不可读取");
+  if (warnings.length) notifyWarning(warnings.join("；"), { key: "f2b-policy-aux" });
   busy.value = false;
 }
 function add() {
@@ -156,8 +155,6 @@ function remove(id: string) {
 async function save() {
   if (!view.value || busy.value) return;
   busy.value = true;
-  error.value = "";
-  notice.value = "";
   try {
     // A changed source or action is a replacement jail; existing bans belong
     // to the original target and must not move to another one.
@@ -188,9 +185,9 @@ async function save() {
     if (closed) return;
     accept(result);
     pending = null;
-    notice.value = "防护规则已保存，尚未生效";
+    notifySuccess("防护规则已保存，尚未生效");
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e);
   } finally {
     if (!closed) busy.value = false;
   }
@@ -198,7 +195,6 @@ async function save() {
 async function inspect() {
   if (!view.value || dirty.value || busy.value) return;
   busy.value = true;
-  error.value = "";
   preview.value = null;
   try {
     const result = await api.previewFail2ban(
@@ -207,7 +203,7 @@ async function inspect() {
     );
     if (!closed) preview.value = result;
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "f2b-policy-preview" });
   } finally {
     if (!closed) busy.value = false;
   }
@@ -227,12 +223,6 @@ onUnmounted(() => {
     </div>
     <NAlert type="info">
       保存后点击检查并应用，使规则生效。已有软件的规则可在下方管理。
-    </NAlert>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
-    <NAlert v-if="notice" type="info">
-      {{ notice }}
     </NAlert>
     <Fail2banTemplateCatalog
       :templates="templates"
@@ -366,7 +356,7 @@ onUnmounted(() => {
             entry.template_ready ? "已核对" : "未就绪"
           }}
           · 日志{{ entry.source_ready ? "已核对" : "未就绪" }}</span>
-        <p v-for="issue in entry.errors" :key="issue" class="muted">
+        <p v-for="issue in entry.errors" :key="issue" class="error-text">
           {{ issue }}
         </p>
       </div>

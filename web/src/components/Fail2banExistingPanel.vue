@@ -26,12 +26,14 @@ import {
   type Fail2banExistingTaskStatus,
 } from "../api/client";
 import { useSession } from "../stores/session";
+import { useFeedback } from "../composables/feedback";
 import Fail2banAddressPanel from "./Fail2banAddressPanel.vue";
 
 const props = defineProps<{ moduleEnabled: boolean }>();
 const emit = defineEmits<{ changed: []; resources: [names: string[]] }>();
 const api = useNodeAPI(),
   session = useSession(),
+  { notifyError, notifyInfo, notifySuccess } = useFeedback(),
   controller = new AbortController();
 const resources = ref<Fail2banExistingResource[]>([]),
   resource = ref<Fail2banExistingResourcePolicy | null>(null),
@@ -44,10 +46,7 @@ const enabled = ref(false),
   maxRetry = ref<number | null>(null),
   ignoreIPs = ref<string[]>([]),
   confirmStop = ref(false);
-const error = ref(""),
-  historyError = ref(""),
-  notice = ref(""),
-  busy = ref(false),
+const busy = ref(false),
   reading = ref(false),
   detailReading = ref(false),
   loaded = ref(false);
@@ -215,7 +214,6 @@ async function loadResource(name: string | null) {
   const requestController = new AbortController();
   detailController = requestController;
   detailReading.value = true;
-  error.value = "";
   try {
     const value = await api.fail2banExistingResource(
       name,
@@ -226,7 +224,7 @@ async function loadResource(name: string | null) {
       setPolicy(value.policy);
     }
   } catch (e) {
-    if (!closed && version === detailVersion) error.value = apiError(e).message;
+    if (!closed && version === detailVersion) notifyError(e, { key: "f2b-existing-resource" });
   } finally {
     if (!closed && version === detailVersion) detailReading.value = false;
   }
@@ -252,7 +250,7 @@ async function loadResources() {
     )
       void loadResource(selected.value);
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "f2b-existing-resources" });
   }
 }
 async function refreshTasks() {
@@ -264,7 +262,6 @@ async function refreshTasks() {
     if (closed) return;
     tasks.value = value;
     loaded.value = true;
-    historyError.value = "";
     now.value = Date.now();
     if (!viewedID.value && value[0]) viewedID.value = value[0].id;
     if (
@@ -282,7 +279,7 @@ async function refreshTasks() {
   } catch (e) {
     if (!closed) {
       loaded.value = false;
-      historyError.value = apiError(e).message;
+      notifyError(e, { key: "f2b-existing-tasks" });
     }
   } finally {
     if (!closed) {
@@ -325,8 +322,6 @@ async function submit(action: "preview" | "apply") {
   }
   const original = pending.value;
   busy.value = true;
-  error.value = "";
-  notice.value = "";
   try {
     const out = await api.changeFail2banExistingPolicy(
       original.input,
@@ -344,13 +339,12 @@ async function submit(action: "preview" | "apply") {
         : null;
     pending.value = null;
     confirmStop.value = false;
-    notice.value =
-      original.input.action === "preview" ? "正在检查变更" : "正在保存设置";
+    notifyInfo(original.input.action === "preview" ? "正在检查变更" : "正在保存设置");
     await refreshTasks();
   } catch (e) {
     if (!closed) {
       const failure = apiError(e);
-      error.value = failure.message;
+      notifyError(failure);
       if (failure.status >= 400 && failure.status < 500) pending.value = null;
     }
   } finally {
@@ -364,7 +358,6 @@ async function cancel(id: string) {
   if (closed || busy.value || !canWrite.value) return;
   if (!pendingCancel.value) pendingCancel.value = { id, key: randomUUID() };
   busy.value = true;
-  error.value = "";
   try {
     await api.cancelFail2banExistingPolicy(
       pendingCancel.value.id,
@@ -372,12 +365,12 @@ async function cancel(id: string) {
     );
     if (closed) return;
     pendingCancel.value = null;
-    notice.value = "取消申请已保存，等待核对结果";
+    notifySuccess("取消申请已保存，等待核对结果");
     await refreshTasks();
   } catch (e) {
     if (!closed) {
       const failure = apiError(e);
-      error.value = failure.message;
+      notifyError(failure);
       if (failure.status >= 400 && failure.status < 500)
         pendingCancel.value = null;
     }
@@ -448,15 +441,6 @@ useLiveRefresh(api, ["tasks"], refreshTasks, () => reading.value);
         刷新
       </NButton>
     </div>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
-    <NAlert v-if="historyError" type="error">
-      任务记录读取失败：{{ historyError }}
-    </NAlert>
-    <NAlert v-if="notice" type="info">
-      {{ notice }}
-    </NAlert>
     <p v-if="!resources.length" class="muted">
       暂无已连接的防护规则。
     </p>
@@ -699,12 +683,12 @@ useLiveRefresh(api, ["tasks"], refreshTasks, () => reading.value);
           </template>取消结果须核对原运行状态，已完成的变更需另建恢复计划。
         </NPopconfirm>
       </div>
-      <NAlert v-if="task.error" type="error">
+      <p v-if="task.error" class="status-note is-error">
         {{ task.error }}
-      </NAlert>
-      <NAlert v-if="task.cancel_error" type="warning">
+      </p>
+      <p v-if="task.cancel_error" class="status-note is-warning">
         取消申请未完成：{{ task.cancel_error }}
-      </NAlert>
+      </p>
       <p
         v-else-if="task.cancel_requested && task.stage !== 'cancelled'"
         class="muted"

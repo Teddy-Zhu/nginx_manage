@@ -11,6 +11,7 @@ import {
   type Fail2banApplyTaskStatus,
   type Fail2banPolicyPreview,
 } from "../api/client";
+import { useFeedback } from "../composables/feedback";
 
 const props = defineProps<{
   preview: Fail2banPolicyPreview | null;
@@ -18,10 +19,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ submitted: [] }>();
 const api = useNodeAPI(),
+  { notifyError, notifySuccess } = useFeedback(),
   controller = new AbortController();
 const tasks = ref<Fail2banApplyTaskStatus[]>([]),
-  error = ref(""),
-  notice = ref(""),
   busy = ref(false),
   reading = ref(false),
   loaded = ref(false);
@@ -53,10 +53,9 @@ async function refresh() {
     if (closed) return;
     tasks.value = result;
     loaded.value = true;
-    error.value = "";
   } catch (e) {
     if (!closed) {
-      error.value = apiError(e).message;
+      notifyError(e, { key: "f2b-apply-tasks" });
       loaded.value = false;
     }
   } finally {
@@ -81,7 +80,6 @@ async function apply() {
     };
   }
   busy.value = true;
-  error.value = "";
   try {
     const result = await api.applyFail2ban(
       pending.value.input,
@@ -89,13 +87,13 @@ async function apply() {
     );
     if (closed) return;
     pending.value = null;
-    notice.value = `应用任务已创建：${result.task_id}`;
+    notifySuccess(`应用任务已创建：${result.task_id}`);
     emit("submitted");
     await refresh();
   } catch (e) {
     if (!closed) {
       const failure = apiError(e);
-      error.value = failure.message;
+      notifyError(failure);
       if (failure.status >= 400 && failure.status < 500) pending.value = null;
     }
   } finally {
@@ -119,12 +117,6 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
         刷新任务
       </NButton>
     </div>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
-    <NAlert v-if="notice" type="info">
-      {{ notice }}
-    </NAlert>
     <NAlert v-if="pending" type="warning">
       上次提交结果待确认，重试将继续核对原任务。
     </NAlert>
@@ -153,7 +145,7 @@ useLiveRefresh(api, ["tasks"], refresh, () => reading.value);
     </p>
     <div v-for="task in tasks" :key="task.id" class="page-stack">
       <strong>{{ states[task.state] || task.state }} · {{ task.id }}</strong>
-      <p v-if="task.error" class="muted">
+      <p v-if="task.error" class="error-text">
         {{ task.error }}
       </p>
     </div>

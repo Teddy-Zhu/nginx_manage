@@ -33,6 +33,8 @@ export type RequestConfig = Omit<AxiosRequestConfig, "signal"> & {
 export type APIRequest = <T>(config: RequestConfig) => Promise<T>;
 
 export class ApiError extends Error {
+  public handledByOperation = false;
+
   constructor(
     public code: string,
     message: string,
@@ -95,12 +97,14 @@ export async function scopedRequest<T>(
     return data;
   } catch (cause) {
     const error = cause instanceof ApiError ? cause : apiError(cause);
-    if (operation !== null)
+    if (operation !== null) {
       rejectOperation(
         operation,
         error.message,
         error.status === 0 || error.status >= 500,
       );
+      error.handledByOperation = true;
+    }
     throw error;
   }
 }

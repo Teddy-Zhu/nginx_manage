@@ -13,7 +13,7 @@ const show = defineModel<boolean>("show", { required: true });
     v-model:show="show"
     preset="card"
     :title="title"
-    :style="{ width, maxWidth: 'calc(100vw - 24px)' }"
+    :style="{ width, maxWidth: 'calc(100vw - 32px)' }"
     :mask-closable="false"
     :closable="!busy"
     :close-on-esc="!busy"
@@ -34,7 +34,7 @@ const show = defineModel<boolean>("show", { required: true });
 
 <style scoped>
 .detail-dialog-body {
-  max-height: max(100px, calc(100dvh - 176px));
+  max-height: max(120px, calc(100dvh - 200px));
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -46,6 +46,6 @@ const show = defineModel<boolean>("show", { required: true });
   justify-content: flex-end;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 </style>

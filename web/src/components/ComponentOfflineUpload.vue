@@ -21,6 +21,7 @@ import {
 } from "../api/client";
 import { useSession } from "../stores/session";
 import ComponentReleaseDetails from "./ComponentReleaseDetails.vue";
+import { useFeedback } from "../composables/feedback";
 
 const props = defineProps<{
   available: boolean;
@@ -31,6 +32,7 @@ const emit = defineEmits<{ changed: [] }>();
 const api = useNodeAPI(),
   session = useSession(),
   controller = new AbortController();
+const { notifyError, notifySuccess, notifyInfo } = useFeedback();
 const manifest = ref<File | null>(null),
   signature = ref<File | null>(null);
 const archives = ref<File[]>([]),
@@ -45,9 +47,7 @@ const prerelease = ref(false),
   busy = ref(false),
   reading = ref(false),
   uploading = ref(false);
-const error = ref(""),
-  notice = ref(""),
-  paused = ref(false),
+const paused = ref(false),
   clock = ref(Date.now());
 const pendingStart = ref<{ input: ComponentOfflineInput; key: string } | null>(
   null,
@@ -129,10 +129,9 @@ async function load() {
     clock.value = Date.now();
     if (!uploads.value.some((item) => item.id === selected.value))
       selected.value = uploads.value.find((item) => !item.discarded)?.id ?? "";
-    error.value = "";
     return true;
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "offline-uploads-load" });
     return false;
   } finally {
     if (!closed) reading.value = false;
@@ -141,8 +140,6 @@ async function load() {
 async function start() {
   if (!writable.value || pendingCheck.value) return;
   busy.value = true;
-  error.value = "";
-  notice.value = "";
   try {
     if (!pendingStart.value) {
       if (
@@ -172,15 +169,17 @@ async function start() {
     pendingStart.value = null;
     selected.value = result.id;
     save(result);
-    notice.value = result.discarded
-      ? "原上传已清除，请创建新上传。"
-      : result.expires_at * 1000 <= Date.now()
-        ? "原上传已过期，请创建新上传。"
-        : "清单验签完成，请选择列出的原始归档文件。";
+    notifyInfo(
+      result.discarded
+        ? "原上传已清除，请创建新上传。"
+        : result.expires_at * 1000 <= Date.now()
+          ? "原上传已过期，请创建新上传。"
+          : "清单验签完成，请选择列出的原始归档文件。",
+    );
   } catch (e) {
     if (!closed) {
       const failure = apiError(e);
-      error.value = failure.message;
+      notifyError(failure);
       if (failure.status >= 400 && failure.status < 500)
         pendingStart.value = null;
     }
@@ -200,8 +199,6 @@ async function upload() {
   const id = chosen.value.id;
   busy.value = true;
   uploading.value = true;
-  error.value = "";
-  notice.value = "";
   paused.value = false;
   try {
     if (!(await load())) throw new Error("无法核对最新上传进度，请刷新后继续");
@@ -243,9 +240,9 @@ async function upload() {
       }
     }
     paused.value = false;
-    notice.value = "归档接收完成，可以检查目标依赖，再确认准备。";
+    notifySuccess("归档接收完成，可以检查目标依赖，再确认准备。");
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e);
   } finally {
     if (!closed) {
       busy.value = false;
@@ -276,7 +273,6 @@ async function check() {
     };
   }
   busy.value = true;
-  error.value = "";
   try {
     const task = await api.createComponentTask(
       pendingCheck.value.input,
@@ -284,12 +280,12 @@ async function check() {
     );
     if (closed) return;
     pendingCheck.value = null;
-    notice.value = `检查任务已创建：${task.id}`;
+    notifySuccess(`检查任务已创建：${task.id}`);
     emit("changed");
   } catch (e) {
     if (!closed) {
       const failure = apiError(e);
-      error.value = failure.message;
+      notifyError(failure);
       if (failure.status >= 400 && failure.status < 500)
         pendingCheck.value = null;
     }
@@ -307,14 +303,13 @@ async function clear() {
     return;
   const id = chosen.value.id;
   busy.value = true;
-  error.value = "";
   try {
     const result = await api.discardComponentOfflineUpload(id);
     if (closed) return;
     save(result);
-    notice.value = "上传归档已清除，已准备版本不受影响。";
+    notifySuccess("上传归档已清除，已准备版本不受影响。");
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e);
   } finally {
     if (!closed) busy.value = false;
   }
@@ -404,12 +399,6 @@ onUnmounted(() => {
     >
       {{ pendingStart ? "重试创建上传" : "创建上传" }}
     </NButton>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
-    <NAlert v-if="notice" type="info">
-      {{ notice }}
-    </NAlert>
     <NFormItem v-if="options.length" label="上传记录">
       <NSelect
         v-model:value="selected"

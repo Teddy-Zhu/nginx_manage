@@ -13,12 +13,12 @@ import {
   NTag,
 } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type ComponentVersion,
   type ComponentVersionCatalog,
 } from "../api/client";
 import { compareComponentVersions } from "../utils/component-version";
+import { useFeedback } from "../composables/feedback";
 import FormDialog from "./FormDialog.vue";
 const props = defineProps<{
   show: boolean;
@@ -35,13 +35,13 @@ const emit = defineEmits<{
   cancel: [];
 }>();
 const api = useNodeAPI(),
+  { notifyError } = useFeedback(),
   catalog = ref<ComponentVersionCatalog | null>(null),
   channel = ref<"stable" | "beta">("stable"),
   page = ref(1),
   selected = ref(""),
   softwareVersion = ref(""),
-  reading = ref(false),
-  error = ref("");
+  reading = ref(false);
 const enteringTag = ref(false);
 const imageTag = ref("latest");
 const validTag = computed(() =>
@@ -111,7 +111,6 @@ async function load(refresh = false) {
   const request = new AbortController();
   controller = request;
   reading.value = true;
-  error.value = "";
   selected.value = "";
   try {
     const result = await api.componentVersions(
@@ -133,7 +132,7 @@ async function load(refresh = false) {
       softwareVersion.value = "";
     selected.value = recommended.value ?? "";
   } catch (e) {
-    if (!request.signal.aborted) error.value = apiError(e).message;
+    if (!request.signal.aborted) notifyError(e, { key: `version-catalog:${props.appId}` });
   } finally {
     if (controller === request) reading.value = false;
   }
@@ -280,13 +279,13 @@ onBeforeUnmount(() => controller?.abort());
             />
           </label>
         </div>
-        <NAlert v-if="error || catalog?.error" type="warning">
+        <p v-if="catalog?.error" class="status-note is-warning">
           {{
-            catalog?.versions.some((item) => item.id === "bundled-nginx")
+            catalog.versions.some((item) => item.id === "bundled-nginx")
               ? "在线版本暂不可用，可使用安装包中的镜像。"
-              : error || catalog?.error
+              : catalog.error
           }}
-        </NAlert>
+        </p>
         <NAlert v-if="channel === 'beta'" type="info">
           Beta 版本可能不稳定，更新前请备份重要配置。
         </NAlert>
@@ -420,7 +419,8 @@ onBeforeUnmount(() => controller?.abort());
   cursor: pointer;
 }
 .version-row.chosen {
-  border-color: var(--accent, #18a058);
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
 }
 .version-info {
   min-width: 0;
@@ -438,7 +438,7 @@ onBeforeUnmount(() => controller?.abort());
   line-height: 1.6;
 }
 .version-warning {
-  color: #b97912;
+  color: var(--status-warning);
 }
 .version-pagination {
   justify-content: flex-end;

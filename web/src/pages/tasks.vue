@@ -3,7 +3,7 @@
   "meta": {
     "title": "操作记录",
     "nav": true,
-    "order": 42,
+    "order": 43,
     "symbol": "☷",
     "group": "系统管理"
   }
@@ -28,7 +28,6 @@ import {
   type DataTableColumns,
 } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type Task,
   type AuditRow,
@@ -36,6 +35,7 @@ import {
   type AuditFilter,
 } from "../api/client";
 import { useAction } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import TaskLogButton from "../components/TaskLogButton.vue";
 import { taskKinds, taskStates, taskStageSummary, taskStateLabel, taskStateTone } from "../utils/tasks";
 const api = useNodeAPI();
@@ -43,11 +43,12 @@ const { request } = api;
 
 const pageSize = 30;
 const { run, busy } = useAction(),
+  { notifyError } = useFeedback(),
   tasks = ref<Task[]>([]);
 const audits = ref<AuditPage | null>(null),
   offset = ref(0),
   tab = ref("tasks");
-const tasksError = ref("");
+const hasTasksError = ref(false);
 const moreTasks = ref(false);
 function localTime(value: number) {
   const date = new Date(value);
@@ -133,9 +134,10 @@ async function loadTasks(nextOffset = offset.value) {
       tasks.value = result.slice(0, pageSize);
       moreTasks.value = result.length > pageSize;
       offset.value = nextOffset;
-      tasksError.value = "";
+      hasTasksError.value = false;
     } catch (cause) {
-      tasksError.value = apiError(cause).message;
+      hasTasksError.value = true;
+      notifyError(cause, { key: "tasks-load" });
     }
   });
 }
@@ -198,9 +200,6 @@ useLiveRefresh(api, ["tasks"], loadTasks, () => busy.value || tab.value !== "tas
         </NButton>
       </template>
       <n-tab-pane name="tasks" tab="任务">
-        <NAlert v-if="tasksError" type="error">
-          {{ tasksError }}
-        </NAlert>
         <NSpin :show="busy && !tasks.length">
           <ul v-if="tasks.length" class="task-list">
             <li v-for="task in tasks" :key="task.id" class="task-row">
@@ -223,26 +222,26 @@ useLiveRefresh(api, ["tasks"], loadTasks, () => busy.value || tab.value !== "tas
               />
             </li>
           </ul>
-          <NEmpty v-else-if="!tasksError" class="empty-records" description="暂无任务" />
+          <NEmpty v-else-if="!hasTasksError" class="empty-records" description="暂无任务" />
         </NSpin>
       </n-tab-pane>
       <n-tab-pane name="audit" tab="审计记录">
         <div class="page-stack">
-          <div class="grid-2">
-            <NFormItem label="开始时间">
+          <div class="form-grid">
+            <NFormItem label="开始时间" :show-feedback="false">
               <input v-model="filter.from" type="datetime-local" />
             </NFormItem>
-            <NFormItem label="结束时间">
+            <NFormItem label="结束时间" :show-feedback="false">
               <input v-model="filter.until" type="datetime-local" />
             </NFormItem>
-            <NFormItem label="操作者">
+            <NFormItem label="操作者" :show-feedback="false">
               <NInput
                 v-model:value="filter.principal"
                 placeholder="精确匹配，留空为全部"
                 :maxlength="128"
               />
             </NFormItem>
-            <NFormItem label="操作">
+            <NFormItem label="操作" :show-feedback="false">
               <NSelect
                 :value="filter.action || null"
                 :options="
@@ -258,7 +257,7 @@ useLiveRefresh(api, ["tasks"], loadTasks, () => busy.value || tab.value !== "tas
                 @update:value="filter.action = String($event ?? '')"
               />
             </NFormItem>
-            <NFormItem label="执行结果">
+            <NFormItem label="执行结果" :show-feedback="false">
               <NSelect
                 :value="filter.outcome || null"
                 :options="
@@ -275,7 +274,7 @@ useLiveRefresh(api, ["tasks"], loadTasks, () => busy.value || tab.value !== "tas
               />
             </NFormItem>
           </div>
-          <div class="toolbar">
+          <div class="actions">
             <NButton type="primary" :disabled="busy" @click="searchAudit">
               查询
             </NButton>

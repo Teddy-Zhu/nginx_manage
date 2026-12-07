@@ -81,9 +81,3 @@ const columns: DataTableColumns<Family> = [
     :scroll-x="1100"
   />
 </template>
-
-<style scoped>
-.digest {
-  overflow-wrap: anywhere;
-}
-</style>

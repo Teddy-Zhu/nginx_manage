@@ -344,7 +344,7 @@ onMounted(load);
           <strong>清理存储</strong><span class="muted">清理不再使用的历史文件</span>
         </RouterLink>
       </div>
-      <section>
+      <section class="other-management">
         <h3>其他管理</h3>
         <div class="inline-gap">
           <RouterLink to="/firewall">
@@ -432,7 +432,7 @@ onMounted(load);
     </section>
     <FormDialog
       :show="credentialVisible"
-      title="创建API 密钥"
+      title="创建 API 密钥"
       :busy="busy"
       :draft="[name, scopes, sources]"
       :submit-disabled="!name.trim() || !scopes.length"
@@ -482,30 +482,34 @@ onMounted(load);
     <n-modal
       v-model:show="tokenVisible"
       preset="card"
-      title="保存API 密钥"
-      style="width: 500px; max-width: 94vw"
+      title="保存 API 密钥"
+      :style="{ width: '500px', maxWidth: 'calc(100vw - 32px)' }"
       @after-leave="token = ''"
     >
-      <n-alert type="warning" :bordered="false" style="margin-bottom: 20px">
-        关闭后无法再次读取此密钥，请妥善保存。
-      </n-alert><n-input
-        :value="token"
-        readonly
-        type="textarea"
-        :autosize="{ minRows: 2 }"
-      /><n-button
-        block
-        type="primary"
-        style="margin-top: 20px"
-        @click="copyToken"
-      >
-        复制密钥
-      </n-button>
+      <div class="page-stack">
+        <n-alert type="warning" :bordered="false">
+          关闭后无法再次读取此密钥，请妥善保存。
+        </n-alert>
+        <n-input
+          :value="token"
+          readonly
+          type="textarea"
+          :autosize="{ minRows: 2 }"
+        />
+        <n-button block type="primary" @click="copyToken">
+          复制密钥
+        </n-button>
+      </div>
     </n-modal>
   </div>
 </template>
 <style scoped>
-.account-form {
-  max-width: 560px;
+.other-management {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+.other-management h3 {
+  margin-bottom: 10px;
 }
 </style>

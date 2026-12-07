@@ -158,8 +158,8 @@ const lines = computed(() => {
 
 <style scoped>
 .source-diff {
-  border: 1px solid #dce5df;
-  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .diff-heading {
@@ -168,12 +168,12 @@ const lines = computed(() => {
   justify-content: space-between;
   gap: 16px;
   padding: 12px 16px;
-  background: #f3f6f5;
+  background: var(--surface-soft);
 }
 .line-diff {
   overflow: auto;
   max-height: 65vh;
-  font: 12px/1.7 var(--mono, monospace);
+  font: 12px/1.7 var(--font-mono);
 }
 .diff-row {
   display: flex;
@@ -185,8 +185,8 @@ const lines = computed(() => {
   box-sizing: border-box;
   padding: 0 8px;
   text-align: right;
-  color: #7a8580;
-  border-right: 1px solid #dce5df;
+  color: var(--text-muted);
+  border-right: 1px solid var(--border-color);
   user-select: none;
 }
 .diff-sign {
@@ -199,14 +199,14 @@ const lines = computed(() => {
   padding-right: 16px;
 }
 .added {
-  background: #e5f5eb;
+  background: var(--status-success-bg);
 }
 .removed {
-  background: #ffeded;
+  background: var(--status-error-bg);
 }
 .skip {
-  color: #73847a;
-  background: #f4f7f5;
+  color: var(--text-muted);
+  background: var(--surface-soft);
 }
 .raw-columns {
   display: grid;
@@ -219,12 +219,12 @@ const lines = computed(() => {
   padding: 0 12px;
 }
 .raw-columns > div + div {
-  border-left: 1px solid #dce5df;
+  border-left: 1px solid var(--border-color);
 }
 .raw-columns pre {
   white-space: pre;
   overflow: auto;
-  font: 12px/1.7 monospace;
+  font: 12px/1.7 var(--font-mono);
 }
 .source-diff > p {
   margin: 8px 12px;

@@ -27,7 +27,6 @@ import {
 } from "naive-ui";
 import {
   useNodeAPI,
-  apiError,
   type MigrationPushInput,
   type MigrationPushTask,
   type MigrationFirewallInput,
@@ -45,11 +44,13 @@ import MigrationMonitoringPreview from "../components/MigrationMonitoringPreview
 import MigrationFail2banOptions from "../components/MigrationFail2banOptions.vue";
 import MigrationFail2banPreview from "../components/MigrationFail2banPreview.vue";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 const api = useNodeAPI();
 
 const session = useSession(),
-  { run, busy } = useAction();
+  { run, busy } = useAction(),
+  { notifyError } = useFeedback();
 let keyFor = useIdempotency();
 const url = ref(""),
   key = ref(""),
@@ -84,8 +85,7 @@ const prepareDependencies = ref(false),
   dependencyEnable = ref(false);
 const mode = ref<MigrationPushInput["mode"]>("preview"),
   selected = ref<MigrationPushTask | null>(null),
-  history = ref<MigrationPushTask[]>([]),
-  error = ref("");
+  history = ref<MigrationPushTask[]>([]);
 const showProgress = ref(false);
 const showOptions = ref(false);
 const permitted = computed(() =>
@@ -173,9 +173,8 @@ async function load() {
       const current = await api.migrationPush(id, controller.signal);
       if (selected.value?.id === id) selected.value = current;
     }
-    error.value = "";
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "migration-push-load" });
   } finally {
     reading.value = false;
   }
@@ -275,15 +274,12 @@ onUnmounted(() => {
 useLiveRefresh(api, ["tasks"], load, () => reading.value || busy.value);
 </script>
 <template>
-  <div class="stack">
+  <div class="page-stack">
     <NAlert v-if="!permitted" type="warning">
       需要配置秘密导出与节点管理权限。
     </NAlert>
     <template v-else>
-      <NAlert v-if="error" type="error">
-        {{ error }}
-      </NAlert>
-      <section class="panel stack">
+      <section class="panel page-stack">
         <h2>迁移到其他服务器</h2>
         <div class="form-grid">
           <NFormItem label="服务器地址">
@@ -423,13 +419,15 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value || busy.value);
           </div>
         </div>
       </DetailDialog>
-      <section v-if="selected" class="panel section-heading">
-        <h2>当前迁出任务</h2>
-        <div class="button-row">
-          <NTag>{{ stateLabels[selected.state] || selected.state }}</NTag>
-          <NButton @click="showProgress = true">
-            查看迁出进度
-          </NButton>
+      <section v-if="selected" class="panel">
+        <div class="section-heading">
+          <h2>当前迁出任务</h2>
+          <div class="button-row">
+            <NTag>{{ stateLabels[selected.state] || selected.state }}</NTag>
+            <NButton @click="showProgress = true">
+              查看迁出进度
+            </NButton>
+          </div>
         </div>
       </section>
       <DetailDialog
@@ -439,7 +437,7 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value || busy.value);
         width="920px"
         @update:show="(visible) => { if (!visible) resumeKey = ''; }"
       >
-        <div v-if="selected" class="stack">
+        <div v-if="selected" class="page-stack">
           <div class="toolbar">
             <NTag
               :type="
@@ -498,7 +496,7 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value || busy.value);
               迁移文件已清理，当前保留迁移记录和执行结果。
             </NAlert>
             <div class="table-wrap">
-              <table>
+              <table class="simple-table">
                 <thead>
                   <tr>
                     <th>状态</th>
@@ -539,19 +537,22 @@ useLiveRefresh(api, ["tasks"], load, () => reading.value || busy.value);
           </template>
         </div>
       </DetailDialog>
-      <section class="panel stack">
+      <section class="panel page-stack">
         <h2>迁出记录</h2>
         <p v-if="history.length === 0" class="muted">
           暂无迁出记录
         </p>
         <div v-for="item in history" :key="item.id" class="record-card">
-          <NButton text @click="inspect(item.id)">
-            {{ date(item.created_at) }} · {{ item.target_url }}
-          </NButton><NTag>
-            {{
-              labels[item.stage] || stateLabels[item.state] || item.state
-            }}
-          </NTag>
+          <div class="toolbar">
+            <NButton text @click="inspect(item.id)">
+              {{ date(item.created_at) }} · {{ item.target_url }}
+            </NButton>
+            <NTag :bordered="false">
+              {{
+                labels[item.stage] || stateLabels[item.state] || item.state
+              }}
+            </NTag>
+          </div>
         </div>
       </section>
     </template>

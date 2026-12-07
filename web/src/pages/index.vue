@@ -12,8 +12,9 @@
 
 <script setup lang="ts">
 import { useLiveRefresh } from "../composables/live";
+import { useFeedback } from "../composables/feedback";
 import { ref, computed, onMounted } from "vue";
-import { NAlert, NButton, NDataTable, type DataTableColumns } from "naive-ui";
+import { NAlert, NButton, NDataTable, NTag, type DataTableColumns } from "naive-ui";
 import { RouterLink } from "vue-router";
 import {
   apiError,
@@ -26,6 +27,7 @@ import {
 import { taskKinds, taskStates } from "../utils/tasks";
 
 const api = useNodeAPI();
+const { notifyWarning } = useFeedback();
 interface Capabilities {
   mode: string;
   reason: string;
@@ -41,7 +43,6 @@ const capabilities = ref<Capabilities | null>(null),
 const monitoring = ref<MonitoringLatest | null>(null),
   notifications = ref<NotificationOverview | null>(null);
 const tasks = ref<Task[] | null>(null),
-  errors = ref<string[]>([]),
   loading = ref(false);
 const softwareState = computed(() =>
   !nginx.value ? "unavailable" : nginx.value.installed ? "installed" : "missing",
@@ -54,6 +55,15 @@ const nginxLabel = computed(() =>
       : nginx.value?.running
         ? "运行中"
         : "未运行",
+);
+const nginxTone = computed<"default" | "success" | "warning" | "error">(() =>
+  softwareState.value === "missing"
+    ? "default"
+    : softwareState.value === "unavailable"
+      ? "warning"
+      : nginx.value?.running
+        ? "success"
+        : "error",
 );
 function metric(kind: string, field: string) {
   if (monitoring.value?.stale) return "—";
@@ -79,11 +89,20 @@ async function load() {
     "任务记录",
     "通知状态",
   ];
-  errors.value = results.flatMap((result, index) =>
-    result.status === "rejected"
-      ? [`${labels[index]}：${apiError(result.reason).message}`]
-      : [],
-  );
+  const failures: string[] = [];
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      const normalized = apiError(result.reason);
+      if (normalized.code !== "CANCELLED") {
+        failures.push(`${labels[index]}（${normalized.message}）`);
+      }
+    }
+  });
+  if (failures.length) {
+    notifyWarning(`部分状态暂时无法读取：${failures.join("；")}`, {
+      key: "overview-partial-error",
+    });
+  }
   capabilities.value =
     results[0].status === "fulfilled" ? results[0].value : null;
   nginx.value = results[1].status === "fulfilled" ? results[1].value : null;
@@ -125,16 +144,12 @@ useLiveRefresh(
 </script>
 
 <template>
+  <Teleport defer to="#page-heading-actions">
+    <NButton :loading="loading" @click="reload">
+      刷新状态
+    </NButton>
+  </Teleport>
   <div class="page-stack">
-    <div class="toolbar">
-      <h2>服务器概况</h2>
-      <NButton :loading="loading" @click="reload">
-        刷新
-      </NButton>
-    </div>
-    <NAlert v-if="errors.length" type="warning" title="部分状态暂时无法读取">
-      其他功能仍可使用，请稍后刷新。
-    </NAlert>
     <NAlert
       v-if="capabilities && capabilities.mode !== 'connected'"
       type="warning"
@@ -157,7 +172,9 @@ useLiveRefresh(
     </NAlert>
     <div class="stat-grid">
       <div class="stat-card">
-        <span class="stat-label">CPU 使用率</span><strong>{{ metric("cpu", "usage_percent") }}</strong><span class="stat-hint">{{
+        <span class="stat-label">CPU 使用率</span>
+        <strong>{{ metric("cpu", "usage_percent") }}</strong>
+        <span class="stat-hint">{{
           monitoring?.stale
             ? "数据已过期"
             : monitoring?.sample
@@ -166,33 +183,46 @@ useLiveRefresh(
         }}</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">内存使用率</span><strong>{{ metric("memory", "used_percent") }}</strong><RouterLink to="/server">
+        <span class="stat-label">内存使用率</span>
+        <strong>{{ metric("memory", "used_percent") }}</strong>
+        <RouterLink to="/server">
           查看系统监控
         </RouterLink>
       </div>
       <div class="stat-card">
-        <span class="stat-label">Nginx</span><strong>{{ nginxLabel }}</strong><RouterLink
+        <div class="section-heading">
+          <span class="stat-label">Nginx</span>
+          <NTag size="small" :type="nginxTone" :bordered="false">
+            {{ nginxLabel }}
+          </NTag>
+        </div>
+        <strong>{{ nginxLabel }}</strong>
+        <RouterLink
           v-if="softwareState === 'missing'"
           :to="{ path: '/components', query: { software: 'nginx' } }"
         >
           前往安装
-        </RouterLink><RouterLink v-else-if="softwareState === 'installed'" to="/nginx">
+        </RouterLink>
+        <RouterLink v-else-if="softwareState === 'installed'" to="/nginx">
           管理网站
-        </RouterLink><span v-else class="stat-hint">请刷新重试</span>
+        </RouterLink>
+        <span v-else class="stat-hint">请刷新重试</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">待处理问题</span><strong>{{
+        <span class="stat-label">待处理问题</span>
+        <strong>{{
           tasks
             ? tasks.filter((task) =>
               ["failed", "recovery_required"].includes(task.state),
             ).length
             : "—"
-        }}</strong><RouterLink to="/tasks">
+        }}</strong>
+        <RouterLink to="/tasks">
           查看操作记录
         </RouterLink>
       </div>
     </div>
-    <section class="panel page-stack">
+    <section class="surface page-stack">
       <h2>常用操作</h2>
       <div class="shortcut-grid">
         <RouterLink to="/nginx">
@@ -242,6 +272,7 @@ useLiveRefresh(
           :bordered="false"
           :loading="loading"
           :single-line="false"
+          :scroll-x="560"
         />
       </section>
     </div>

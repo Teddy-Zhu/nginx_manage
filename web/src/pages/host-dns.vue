@@ -36,20 +36,20 @@ import {
   type Module,
 } from "../api/client";
 import { useAction } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useSession } from "../stores/session";
 import { inspectTask } from "../stores/operation";
 
 const api = useNodeAPI();
 const route = useRoute();
 const migrationNotice = ref("");
-const migrationError = ref("");
 
 const session = useSession(),
-  { run, busy, message } = useAction();
+  { run, busy, message } = useAction(),
+  { notifyError } = useFeedback();
 const overview = ref<HostDNSOverview | null>(null),
   module = ref<Module | null>(null),
   plan = ref<HostDNSPlan | null>(null),
-  error = ref(""),
   editing = ref(false),
   reading = ref(false),
   now = ref(Date.now());
@@ -266,7 +266,6 @@ async function read() {
       invalidate();
     }
     module.value = modules.find((m) => m.id === "host-dns") ?? null;
-    error.value = "";
     if (
       plan.value &&
       (plan.value.expires_at * 1000 <= Date.now() ||
@@ -279,7 +278,7 @@ async function read() {
       plan.value = null;
   } catch (cause) {
     const e = apiError(cause);
-    if (e.code !== "CANCELLED") error.value = e.message;
+    if (e.code !== "CANCELLED") notifyError(e, { key: "host-dns-read" });
   } finally {
     reading.value = false;
     if (pendingRead && !controller.signal.aborted) {
@@ -328,7 +327,6 @@ async function loadMigrationCandidate() {
   const id = route.query.migration,
     source = route.query.source;
   if (typeof id !== "string" || typeof source !== "string") return;
-  migrationError.value = "";
   migrationNotice.value = "";
   try {
     const migration = await api.migration(id, controller.signal);
@@ -386,8 +384,7 @@ async function loadMigrationCandidate() {
       id === route.query.migration &&
       source === route.query.source
     )
-      migrationError.value =
-        cause instanceof Error ? cause.message : apiError(cause).message;
+      notifyError(cause, { key: "host-dns-migration" });
   }
 }
 function invalidate() {
@@ -602,14 +599,6 @@ function cancelEdit() {
     </n-button>
   </Teleport>
   <div class="dns-page page-stack">
-    <n-alert v-if="error" type="error" :bordered="false">
-      {{ error }}
-    </n-alert>
-    <n-alert v-if="migrationError" type="error" :bordered="false">
-      {{
-        migrationError
-      }}
-    </n-alert>
     <n-alert v-if="migrationNotice" type="info" :bordered="false">
       {{
         migrationNotice
@@ -948,15 +937,16 @@ function cancelEdit() {
   padding: 16px 20px;
   margin: 0;
   list-style: none;
-  border: 1px solid var(--border-color, #e2e9e5);
-  border-radius: 10px;
-  background: var(--surface-color, #fff);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
 }
 .dns-steps li {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--text-muted, #7b8680);
+  color: var(--text-muted);
   font-size: 14px;
 }
 .dns-steps li span {
@@ -966,16 +956,16 @@ function cancelEdit() {
   height: 26px;
   flex: 0 0 26px;
   border-radius: 50%;
-  background: #edf2ef;
+  background: var(--surface-soft);
 }
 .dns-steps li.current {
-  color: #087f68;
+  color: var(--brand-primary);
   font-weight: 600;
 }
 .dns-steps li.current span,
 .dns-steps li.completed span {
-  color: #087f68;
-  background: #e4f3ec;
+  color: var(--brand-primary);
+  background: var(--brand-primary-soft);
 }
 .dns-actions,
 .switch-label {
@@ -1037,10 +1027,11 @@ function cancelEdit() {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 16px;
-  padding: 18px;
+  padding: 16px 18px;
   margin: 16px 0;
-  border-radius: 8px;
-  background: #fff9e9;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--status-warning-border);
+  background: var(--status-warning-bg);
 }
 .confirmation-notice p {
   margin: 6px 0 0;

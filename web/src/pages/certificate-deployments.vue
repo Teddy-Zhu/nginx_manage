@@ -176,9 +176,9 @@ useLiveRefresh(api, ["tasks"], load, () => busy.value || !!preview.value);
 <template>
   <CertificateWorkspace>
     <div class="cert-heading">
-      <div>
-        <h2>网站证书</h2>
-      </div>
+      <p class="muted">
+        为网站绑定证书，或批量更新使用同一证书的站点。
+      </p>
       <n-button :loading="busy" @click="load">
         刷新
       </n-button>

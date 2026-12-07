@@ -22,7 +22,8 @@ withDefaults(defineProps<{ title: string; description?: string }>(), {
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--border-color);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
 }
 .settings-section > .section-heading {
   margin: 0;

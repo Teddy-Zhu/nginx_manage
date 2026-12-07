@@ -20,6 +20,7 @@ import {
   type CoreUpdateCheck,
 } from "../api/client";
 import { useAction, useIdempotency } from "../composables/action";
+import { useFeedback } from "../composables/feedback";
 import { useLiveRefresh } from "../composables/live";
 import { useSession } from "../stores/session";
 import { loadedFrontendEntries } from "../frontend-version";
@@ -33,6 +34,7 @@ import {
 const api = useNodeAPI(),
   session = useSession(),
   { run, busy } = useAction(),
+  { notifyError } = useFeedback(),
   dialog = useDialog();
 const upgradeKey = useIdempotency();
 const {
@@ -48,7 +50,6 @@ const tasks = ref<ComponentTask[]>([]),
   upgradeID = ref(window.sessionStorage.getItem(savedUpgrade) ?? "");
 const checked = ref<CoreUpdateCheck>();
 const checking = ref(false);
-const checkError = ref("");
 const showCheck = ref(false);
 let checkRequest: AbortController | undefined;
 const permitted = computed(
@@ -115,7 +116,6 @@ async function check() {
   checkRequest = request;
   checking.value = true;
   checked.value = undefined;
-  checkError.value = "";
   try {
     const result = await api.checkCoreUpdate(channel.value, request.signal);
     if (!request.signal.aborted) {
@@ -125,12 +125,12 @@ async function check() {
     }
   } catch (error) {
     if (!request.signal.aborted) {
-      checkError.value =
+      const msg =
         error instanceof Error &&
         !(error instanceof ApiError && error.status === 0)
           ? error.message
           : "未能完成更新检查，请稍后重试。";
-      showCheck.value = true;
+      notifyError(msg, { key: "panel-update-check" });
     }
   } finally {
     if (checkRequest === request) {
@@ -145,7 +145,6 @@ async function changeChannel(value: typeof channel.value) {
 watch(channel, () => {
   checkRequest?.abort();
   checked.value = undefined;
-  checkError.value = "";
   showCheck.value = false;
 });
 onUnmounted(() => checkRequest?.abort());
@@ -209,7 +208,7 @@ onMounted(() => load(true));
           :value="channel"
           :options="updateChannels"
           aria-label="更新通道"
-          style="width: 150px"
+          class="channel-select"
           :loading="savingChannel"
           :disabled="
             busy || active || savingChannel || !channelReady || !permitted
@@ -228,10 +227,7 @@ onMounted(() => load(true));
       v-model:show="showCheck"
       :title="checked?.state === 'available' ? '发现新版本 ' + checked.version : '检查更新'"
     >
-      <NAlert v-if="checkError" type="error">
-        {{ checkError }}
-      </NAlert>
-      <NAlert v-else-if="checked?.state === 'current'" type="success">
+      <NAlert v-if="checked?.state === 'current'" type="success">
         当前已是最新版本。
       </NAlert>
       <NAlert v-else-if="checked?.state === 'older'" type="info">
@@ -241,7 +237,7 @@ onMounted(() => load(true));
         {{ checked.message }}
       </NAlert>
       <div v-else-if="checked?.state === 'available'" class="update-result">
-        <div class="button-row">
+        <div class="meta-row">
           <span>{{ (checked.archive_bytes / 1048576).toFixed(1) }} MB</span>
           <NTag v-if="checked.channel === 'beta'" type="warning" size="small">
             Beta
@@ -276,7 +272,7 @@ onMounted(() => load(true));
           <p class="muted">
             {{ new Date(task.created_at * 1000).toLocaleString() }}
           </p>
-          <p v-if="task.error">
+          <p v-if="task.error" class="error-text">
             {{ task.error }}
           </p>
         </div>
@@ -286,6 +282,9 @@ onMounted(() => load(true));
   </div>
 </template>
 <style scoped>
+.channel-select {
+  width: 150px;
+}
 .current-version {
   font-size: 26px;
   font-weight: 600;
@@ -298,10 +297,6 @@ onMounted(() => load(true));
 }
 .update-result p {
   margin: 0;
-}
-.release-notes {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
 }
 .update-record {
   display: flex;

@@ -195,166 +195,163 @@ watch(show, (visible) => {
     v-model:show="show"
     preset="card"
     title="发布副本与外部修改"
-    style="width: 1160px; max-width: 96vw"
+    :style="{ width: '1160px', maxWidth: 'calc(100vw - 32px)' }"
     :mask-closable="!busy"
     :closable="!busy"
     :close-on-esc="!busy"
   >
-    <div class="toolbar">
-      <n-button :loading="busy" @click="load">
-        重新检查
-      </n-button>
-    </div>
-    <n-alert type="info" :bordered="false" style="margin-bottom: 16px">
-      以下是磁盘上的文件差异。载入文件后，请检查并保存配置。
-    </n-alert>
-    <template v-if="snapshot">
-      <n-alert
-        v-if="!snapshot.complete"
-        type="warning"
-        :bordered="false"
-        style="margin-bottom: 16px"
-      >
-        目录无法完整检查，禁止捕获和恢复。请在本机检查目录权限、链接及文件数量。
+    <div class="page-stack">
+      <div class="toolbar">
+        <n-button :loading="busy" @click="load">
+          重新检查
+        </n-button>
+      </div>
+      <n-alert type="info" :bordered="false">
+        以下是磁盘上的文件差异。载入文件后，请检查并保存配置。
       </n-alert>
-      <n-empty
-        v-if="snapshot.integrity"
-        description="已记录文件与证书依赖均未发现外部修改"
-      />
-      <template v-if="dependencies.length">
-        <h3>证书依赖</h3>
-        <div v-for="file in dependencies" :key="file.path" class="dependency">
-          <n-tag type="warning" :bordered="false">
-            {{
-              status(file.status)
-            }}
-          </n-tag><span class="mono">{{ file.path }}</span>
-          <p class="muted">
-            {{ file.reason }}
-          </p>
-          <p class="muted mono">
-            预期 {{ file.expected_sha256 }}<br />磁盘
-            {{ file.observed_sha256 || "不可读取" }}
-          </p>
-        </div>
-      </template>
-      <template v-if="moduleDependencies.length">
-        <h3>模块与 Nginx 二进制依赖</h3>
-        <div
-          v-for="file in moduleDependencies"
-          :key="`${file.path}:${file.expected_sha256}`"
-          class="dependency"
-        >
-          <n-tag type="warning" :bordered="false">
-            {{
-              status(file.status)
-            }}
-          </n-tag><span class="mono">{{ file.path }}</span>
-          <p class="muted">
-            {{ file.reason }}
-          </p>
-          <p class="muted mono">
-            预期 {{ file.expected_sha256 }}<br />磁盘
-            {{ file.observed_sha256 || "不可读取" }}
-          </p>
-        </div>
-      </template>
-      <n-select
-        v-if="options.length"
-        :value="selected || null"
-        :options="options"
-        :disabled="busy"
-        placeholder="选择有外部变更的文件"
-        style="margin: 16px 0"
-        @update:value="detail"
-      />
-      <template v-if="snapshot.detail">
+      <template v-if="snapshot">
         <n-alert
-          v-if="current?.reason"
+          v-if="!snapshot.complete"
           type="warning"
           :bordered="false"
-          style="margin-bottom: 16px"
         >
-          {{ current.reason }}
-        </n-alert><source-diff
-          :before="snapshot.detail.before_content"
-          :after="snapshot.detail.after_content"
-          before-label="预期发布副本"
-          after-label="磁盘内容"
-        />
-        <p class="muted">
-          {{ snapshot.detail.note }}
-        </p>
-        <n-button
-          type="primary"
-          :disabled="
-            busy || !snapshot.detail.capture_allowed || !snapshot.complete
-          "
-          :loading="busy"
-          @click="capture"
-        >
-          载入选中文件到编辑区
-        </n-button>
-      </template>
-      <section v-if="!snapshot.integrity" class="restore-section">
-        <h3>恢复受管配置</h3>
-        <p class="muted">
-          恢复会重新加载面板中已保存的配置，并保留外部修改的副本。
-        </p>
-        <n-alert v-if="!tree?.revision_id" type="warning" :bordered="false">
-          请先保存有效配置。
+          目录无法完整检查，禁止捕获和恢复。请在本机检查目录权限、链接及文件数量。
         </n-alert>
-        <n-button
-          :disabled="busy || !restorable"
-          :loading="busy"
-          @click="previewRestore"
-        >
-          预览恢复目标
-        </n-button>
-        <template v-if="reviewed && restoreReview">
+        <n-empty
+          v-if="snapshot.integrity"
+          description="已记录文件与证书依赖均未发现外部修改"
+        />
+        <template v-if="dependencies.length">
+          <h3>证书依赖</h3>
+          <div v-for="file in dependencies" :key="file.path" class="dependency">
+            <n-tag type="warning" :bordered="false">
+              {{
+                status(file.status)
+              }}
+            </n-tag><span class="mono">{{ file.path }}</span>
+            <p class="muted">
+              {{ file.reason }}
+            </p>
+            <p class="muted mono">
+              预期 {{ file.expected_sha256 }}<br />磁盘
+              {{ file.observed_sha256 || "不可读取" }}
+            </p>
+          </div>
+        </template>
+        <template v-if="moduleDependencies.length">
+          <h3>模块与 Nginx 二进制依赖</h3>
+          <div
+            v-for="file in moduleDependencies"
+            :key="`${file.path}:${file.expected_sha256}`"
+            class="dependency"
+          >
+            <n-tag type="warning" :bordered="false">
+              {{
+                status(file.status)
+              }}
+            </n-tag><span class="mono">{{ file.path }}</span>
+            <p class="muted">
+              {{ file.reason }}
+            </p>
+            <p class="muted mono">
+              预期 {{ file.expected_sha256 }}<br />磁盘
+              {{ file.observed_sha256 || "不可读取" }}
+            </p>
+          </div>
+        </template>
+        <n-select
+          v-if="options.length"
+          :value="selected || null"
+          :options="options"
+          :disabled="busy"
+          placeholder="选择有外部变更的文件"
+          @update:value="detail"
+        />
+        <template v-if="snapshot.detail">
           <n-alert
-            v-if="restoreReview.difference.diagnostics.length"
+            v-if="current?.reason"
             type="warning"
             :bordered="false"
           >
-            配置存在错误，请修正并保存后再恢复。
-          </n-alert>
-          <n-select
-            v-if="restoreOptions.length"
-            v-model:value="restoreSelected"
-            :options="restoreOptions"
-            :disabled="busy"
-            style="margin: 16px 0"
+            {{ current.reason }}
+          </n-alert><source-diff
+            :before="snapshot.detail.before_content"
+            :after="snapshot.detail.after_content"
+            before-label="预期发布副本"
+            after-label="磁盘内容"
           />
-          <source-diff
-            v-if="restoreFile"
-            :before="restoreFile.before_content"
-            :after="restoreFile.after_content"
-            before-label="已生效配置"
-            after-label="已保存配置"
-          />
-          <n-empty
-            v-else
-            description="已保存配置与已生效配置内容一致，恢复将重新生成运行文件"
-          />
+          <p class="muted">
+            {{ snapshot.detail.note }}
+          </p>
           <n-button
-            type="warning"
-            :disabled="busy || !!restoreReview.difference.diagnostics.length"
+            type="primary"
+            :disabled="
+              busy || !snapshot.detail.capture_allowed || !snapshot.complete
+            "
             :loading="busy"
-            style="margin-top: 16px"
-            @click="restore"
+            @click="capture"
           >
-            确认恢复并重新加载
+            载入选中文件到编辑区
           </n-button>
         </template>
-      </section>
-    </template>
+        <section v-if="!snapshot.integrity" class="restore-section page-stack">
+          <h3>恢复受管配置</h3>
+          <p class="muted">
+            恢复会重新加载面板中已保存的配置，并保留外部修改的副本。
+          </p>
+          <n-alert v-if="!tree?.revision_id" type="warning" :bordered="false">
+            请先保存有效配置。
+          </n-alert>
+          <n-button
+            :disabled="busy || !restorable"
+            :loading="busy"
+            @click="previewRestore"
+          >
+            预览恢复目标
+          </n-button>
+          <template v-if="reviewed && restoreReview">
+            <n-alert
+              v-if="restoreReview.difference.diagnostics.length"
+              type="warning"
+              :bordered="false"
+            >
+              配置存在错误，请修正并保存后再恢复。
+            </n-alert>
+            <n-select
+              v-if="restoreOptions.length"
+              v-model:value="restoreSelected"
+              :options="restoreOptions"
+              :disabled="busy"
+            />
+            <source-diff
+              v-if="restoreFile"
+              :before="restoreFile.before_content"
+              :after="restoreFile.after_content"
+              before-label="已生效配置"
+              after-label="已保存配置"
+            />
+            <n-empty
+              v-else
+              description="已保存配置与已生效配置内容一致，恢复将重新生成运行文件"
+            />
+            <n-button
+              type="warning"
+              :disabled="busy || !!restoreReview.difference.diagnostics.length"
+              :loading="busy"
+              @click="restore"
+            >
+              确认恢复并重新加载
+            </n-button>
+          </template>
+        </section>
+      </template>
+    </div>
   </n-modal>
 </template>
 <style scoped>
 .dependency {
   padding: 12px 0;
-  border-bottom: 1px solid #e2e9e5;
+  border-bottom: 1px solid var(--border-color);
   overflow-wrap: anywhere;
 }
 .dependency > .mono {
@@ -364,8 +361,7 @@ watch(show, (visible) => {
   margin-bottom: 0;
 }
 .restore-section {
-  margin-top: 24px;
-  border-top: 1px solid #e2e9e5;
-  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+  padding-top: 16px;
 }
 </style>

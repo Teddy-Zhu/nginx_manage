@@ -8,17 +8,17 @@ import {
   type DataTableColumns,
 } from "naive-ui";
 import {
-  apiError,
   useNodeAPI,
   type Fail2banPanelLoginEvent,
   type Fail2banPanelLoginStatus,
 } from "../api/client";
+import { useFeedback } from "../composables/feedback";
 
 const api = useNodeAPI(),
+  { notifyError } = useFeedback(),
   controller = new AbortController();
 const view = ref<Fail2banPanelLoginStatus | null>(null),
-  busy = ref(false),
-  error = ref("");
+  busy = ref(false);
 let closed = false;
 const columns: DataTableColumns<Fail2banPanelLoginEvent> = [
   {
@@ -31,13 +31,12 @@ const columns: DataTableColumns<Fail2banPanelLoginEvent> = [
 async function load() {
   if (busy.value) return;
   busy.value = true;
-  error.value = "";
   view.value = null;
   try {
     const result = await api.fail2banPanelLogin(controller.signal);
     if (!closed) view.value = result;
   } catch (e) {
-    if (!closed) error.value = apiError(e).message;
+    if (!closed) notifyError(e, { key: "f2b-panel-login" });
   } finally {
     if (!closed) busy.value = false;
   }
@@ -58,9 +57,6 @@ onUnmounted(() => {
         刷新记录
       </NButton>
     </div>
-    <NAlert v-if="error" type="error">
-      {{ error }}
-    </NAlert>
     <template v-if="view">
       <div class="toolbar">
         <NTag :type="view.available ? 'success' : 'warning'">

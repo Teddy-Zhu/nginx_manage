@@ -45,18 +45,19 @@ withDefaults(
   flex-direction: column;
   min-width: 0;
   padding: 22px;
-  gap: 18px;
+  gap: 16px;
   border: 1px solid var(--border-color);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
   transition:
-    border-color 0.15s,
-    box-shadow 0.15s;
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 .store-card:hover,
 .store-card:focus-within {
-  border-color: #b0d4c5;
-  box-shadow: 0 4px 16px #1b644908;
+  border-color: var(--brand-primary-border);
+  box-shadow: var(--shadow-sm);
 }
 .store-card-heading {
   display: flex;
@@ -78,23 +79,23 @@ withDefaults(
 .store-card-icon {
   display: grid;
   place-items: center;
-  flex: 0 0 46px;
-  height: 46px;
-  border-radius: 12px;
-  font-size: 24px;
+  flex: 0 0 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  font-size: 22px;
   font-weight: 700;
 }
 .green {
-  background: #e9f5ef;
-  color: #078260;
+  background: var(--status-success-bg);
+  color: var(--brand-primary);
 }
 .blue {
-  background: #ebf1fc;
-  color: #4369ad;
+  background: var(--status-info-bg);
+  color: var(--status-info);
 }
 .amber {
-  background: #fcf2df;
-  color: #a47725;
+  background: var(--status-warning-bg);
+  color: var(--status-warning);
 }
 .store-card-description {
   min-height: 44px;

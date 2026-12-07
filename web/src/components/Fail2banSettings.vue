@@ -15,6 +15,7 @@ import {
   NSelect,
   NSwitch,
   NTag,
+  useDialog,
 } from "naive-ui";
 import {
   type Fail2banContainerStatus,
@@ -23,6 +24,7 @@ import {
 } from "../api/client";
 import { selectedTarget } from "../api/context";
 import { useSoftwareOperations } from "../composables/software";
+import { useFeedback } from "../composables/feedback";
 import { randomUUID } from "../utils/crypto";
 import ValueListInput from "./ValueListInput.vue";
 import TaskLogButton from "./TaskLogButton.vue";
@@ -71,8 +73,7 @@ const options = (Object.keys(templates) as RuleKind[]).map((kind) => ({
   value: kind,
 }));
 const templateOptions = options.map(({ label, value }) => ({ label, key: value }));
-const reading = ref(false),
-  readError = ref("");
+const reading = ref(false);
 const status = ref<Fail2banContainerStatus | null>(null),
   editing = ref<RuleDraft | null>(null),
   whitelist = ref<string[] | null>(null),
@@ -81,6 +82,8 @@ const status = ref<Fail2banContainerStatus | null>(null),
   showBan = ref(false);
 const { api, busy, permitted, active, last, submit, control } =
   useSoftwareOperations(load);
+const { notifyError } = useFeedback();
+const dialog = useDialog();
 const session = useSession();
 const showLogs = ref(false);
 const logsPermitted = computed(
@@ -176,10 +179,8 @@ async function load() {
   reading.value = true;
   try {
     status.value = await api.fail2banContainer();
-    readError.value = "";
   } catch (error) {
-    readError.value =
-      error instanceof Error ? error.message : "无法读取防护状态";
+    notifyError(error, { key: "f2b-settings-load" });
   } finally {
     reading.value = false;
   }
@@ -288,10 +289,17 @@ async function saveRule() {
 watch([last, draftTaskId], ([task, id]) => {
   if (id && task?.id === id && task.state === "succeeded") closeRule();
 });
-async function removeRule(rule: Fail2banContainerRule) {
+function removeRule(rule: Fail2banContainerRule) {
   const c = status.value?.config;
-  if (!canEditRules.value || !c || !window.confirm(`删除“${rule.name}”？该规则的封禁将解除。`)) return;
-  await save({ ...c, rules: c.rules.filter((r) => r.id !== rule.id) });
+  if (!canEditRules.value || !c) return;
+  dialog.warning({
+    title: "删除防护规则",
+    content: `删除“${rule.name}”后，该规则的封禁将解除。确认删除？`,
+    positiveText: "确认删除",
+    negativeText: "取消",
+    onPositiveClick: () =>
+      save({ ...c, rules: c.rules.filter((r) => r.id !== rule.id) }),
+  });
 }
 async function toggle(rule: Fail2banContainerRule) {
   const c = status.value?.config;
@@ -303,35 +311,51 @@ async function toggle(rule: Fail2banContainerRule) {
     ),
   });
 }
-async function unban(jail: string, address: string) {
-  if (!window.confirm(`解除 ${address} 的封禁？`)) return;
-  await control({
-    action: "fail2ban",
-    fail2ban: { action: "unban", jail_id: jail, address },
+function unban(jail: string, address: string) {
+  dialog.warning({
+    title: "解除封禁",
+    content: `确认解除 ${address} 的封禁？`,
+    positiveText: "确认解除",
+    negativeText: "取消",
+    onPositiveClick: () =>
+      control({
+        action: "fail2ban",
+        fail2ban: { action: "unban", jail_id: jail, address },
+      }),
   });
 }
 async function ban() {
   if (!banRule.value) return;
   const values = addresses.value.map((a) => a.trim()).filter(Boolean);
   if (values.length !== 1) return;
-  if (
-    banMode.value === "ban" &&
-    !window.confirm(`封禁 ${values[0]}？该地址将无法访问所选规则的保护端口。`)
-  )
+  const targetRule = banRule.value;
+  const targetAddress = values[0];
+  const execute = async () => {
+    if (
+      await control({
+        action: "fail2ban",
+        fail2ban: {
+          action: banMode.value,
+          jail_id: targetRule,
+          address: targetAddress,
+        },
+      })
+    ) {
+      showBan.value = false;
+      addresses.value = [];
+    }
+  };
+  if (banMode.value === "ban") {
+    dialog.warning({
+      title: "封禁地址",
+      content: `封禁 ${targetAddress} 后，该地址将无法访问所选规则的保护端口。确认封禁？`,
+      positiveText: "确认封禁",
+      negativeText: "取消",
+      onPositiveClick: execute,
+    });
     return;
-  if (
-    await control({
-      action: "fail2ban",
-      fail2ban: {
-        action: banMode.value,
-        jail_id: banRule.value,
-        address: values[0],
-      },
-    })
-  ) {
-    showBan.value = false;
-    addresses.value = [];
   }
+  await execute();
 }
 onMounted(load);
 </script>
@@ -355,10 +379,10 @@ onMounted(load);
           </NButton>
         </div>
       </div>
-      <NAlert v-if="status?.error" type="warning">
+      <p v-if="status?.error" class="status-note is-warning">
         {{ status.error }}
-      </NAlert>
-      <div v-if="status?.installed" class="button-row">
+      </p>
+      <div v-if="status?.installed" class="meta-row">
         <NSwitch
           :value="status.config.auto_start"
           :disabled="blocked || !permitted"
@@ -378,11 +402,9 @@ onMounted(load);
         </div>
       </div>
     </section>
-    <NAlert v-if="readError" type="error">
-      {{ readError }}
-    </NAlert><NAlert v-if="last?.error" type="error">
+    <p v-if="last?.error" class="status-note is-error">
       {{ last.error }}
-    </NAlert>
+    </p>
     <div v-if="last && last.state !== 'succeeded'" class="button-row">
       <TaskLogButton :task-id="last.id" />
     </div>
@@ -534,9 +556,9 @@ onMounted(load);
       <NAlert v-if="changedConfig" type="warning">
         配置已更新，请重新打开规则编辑。
       </NAlert>
-      <NAlert v-else-if="draftTaskId && last?.id === draftTaskId && last.error" type="error">
+      <p v-else-if="draftTaskId && last?.id === draftTaskId && last.error" class="status-note is-error">
         {{ last.error }}
-      </NAlert>
+      </p>
       <SettingsSection title="保护对象">
         <div class="settings-fields">
           <NFormItem label="规则名称" :show-feedback="false">

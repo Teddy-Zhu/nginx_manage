@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NButton, NForm, NModal, NSpace } from "naive-ui";
+import { NButton, NForm, NModal, NSpace, useDialog } from "naive-ui";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 const props = withDefaults(
@@ -23,6 +23,7 @@ const props = withDefaults(
   },
 );
 const emit = defineEmits<{ submit: []; cancel: [] }>();
+const dialog = useDialog();
 const baseline = ref("");
 watch(
   () => props.show,
@@ -40,13 +41,29 @@ const dirty = computed(
 function submit() {
   if (!props.busy && !props.submitDisabled) emit("submit");
 }
-function cancel() {
-  if (!props.busy && canDiscard()) emit("cancel");
+async function cancel() {
+  if (!props.busy && (await canDiscard())) emit("cancel");
 }
-function canDiscard() {
-  return (
-    !props.show || !dirty.value || window.confirm("修改尚未保存，确认放弃？")
-  );
+function canDiscard(): Promise<boolean> {
+  if (!props.show || !dirty.value) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    dialog.warning({
+      title: "放弃未保存修改",
+      content: "当前表单存在未保存的修改，确认放弃？",
+      positiveText: "放弃修改",
+      negativeText: "继续编辑",
+      onPositiveClick: () => finish(true),
+      onNegativeClick: () => finish(false),
+      onClose: () => finish(false),
+      onMaskClick: () => finish(false),
+    });
+  });
 }
 const beforeUnload = (event: BeforeUnloadEvent) => {
   if (props.show && dirty.value) event.preventDefault();
@@ -66,7 +83,7 @@ onUnmounted(() => window.removeEventListener("beforeunload", beforeUnload));
     :closable="!busy"
     @update:show="
       (value: boolean) => {
-        if (!value) cancel();
+        if (!value) void cancel();
       }
     "
   >
